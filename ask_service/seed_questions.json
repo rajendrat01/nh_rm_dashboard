@@ -1,0 +1,130 @@
+[
+ {
+  "question": "How many joint inspections happened in October?",
+  "title": "Joint inspections completed in the most recent October",
+  "sql": "WITH per AS (SELECT make_date(year(as_of_date) - CASE WHEN month(as_of_date) < 10 THEN 1 ELSE 0 END, 10, 1) AS d0 FROM snapshot), p2 AS (SELECT d0, CAST(d0 + INTERVAL 1 MONTH - INTERVAL 1 DAY AS DATE) AS d1 FROM per) SELECT COUNT(*) AS \"Joint inspections\", COUNT(DISTINCT i.upc) AS \"Projects inspected\" FROM inspections i, p2 WHERE i.completed_date BETWEEN p2.d0 AND p2.d1",
+  "assumptions": "",
+  "fp": "[\"inspections\",\"count\",0,0,0,0,\"\",\"\",0,\"om\",\"cd\",\"\",0,0,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"2465-2495\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "How many projects did not have a joint inspection in October?",
+  "title": "Projects with and without a joint inspection in the most recent October",
+  "sql": "WITH per AS (SELECT make_date(year(as_of_date) - CASE WHEN month(as_of_date) < 10 THEN 1 ELSE 0 END, 10, 1) AS d0 FROM snapshot), p2 AS (SELECT d0, CAST(d0 + INTERVAL 1 MONTH - INTERVAL 1 DAY AS DATE) AS d1 FROM per) SELECT COUNT(DISTINCT p.upc) AS \"Projects\", COUNT(DISTINCT i.upc) AS \"Projects inspected\", COUNT(DISTINCT i.inspection_id) AS \"Joint inspections\", COUNT(DISTINCT p.upc) - COUNT(DISTINCT i.upc) AS \"Projects not inspected\", ROUND(100.0 * COUNT(DISTINCT i.upc) / NULLIF(COUNT(DISTINCT p.upc), 0), 1) AS \"Coverage %\" FROM upc_projects p CROSS JOIN p2 LEFT JOIN inspections i ON i.upc = p.upc AND i.completed_date BETWEEN p2.d0 AND p2.d1",
+  "assumptions": "",
+  "fp": "[\"inspections\",\"count\",1,0,0,0,\"\",\"\",0,\"om\",\"cd\",\"\",0,0,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"2465-2495\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "Which RO has the highest percentage of joint inspections last month?",
+  "title": "Joint-inspection coverage by Regional Office, last month",
+  "sql": "WITH p2 AS (SELECT CAST(date_trunc('month', as_of_date) - INTERVAL 1 MONTH AS DATE) AS d0, CAST(date_trunc('month', as_of_date) - INTERVAL 1 DAY AS DATE) AS d1 FROM snapshot) SELECT p.ro_name AS \"Regional Office\", COUNT(DISTINCT p.upc) AS \"Projects\", COUNT(DISTINCT i.upc) AS \"Projects inspected\", COUNT(DISTINCT i.inspection_id) AS \"Joint inspections\", COUNT(DISTINCT p.upc) - COUNT(DISTINCT i.upc) AS \"Projects not inspected\", ROUND(100.0 * COUNT(DISTINCT i.upc) / NULLIF(COUNT(DISTINCT p.upc), 0), 1) AS \"Coverage %\" FROM upc_projects p CROSS JOIN p2 LEFT JOIN inspections i ON i.upc = p.upc AND i.completed_date BETWEEN p2.d0 AND p2.d1 GROUP BY 1 ORDER BY 6 DESC, 1",
+  "assumptions": "",
+  "fp": "[\"inspections\",\"pct\",0,0,0,0,\"ro\",\"desc\",0,\"om\",\"cd\",\"\",0,0,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"2465-2495\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "How many defects are past due by RO?",
+  "title": "Past-due defects by Regional Office",
+  "sql": "SELECT ro_name AS \"Regional Office\", COUNT(*) FILTER (WHERE is_past_due) AS \"Past due\", COUNT(*) AS \"Open defects\", ROUND(100.0 * COUNT(*) FILTER (WHERE is_past_due) / NULLIF(COUNT(*), 0), 1) AS \"Past due %\" FROM defects WHERE status = 'Open' GROUP BY 1 ORDER BY 2 DESC",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"ro\",\"\",0,\"om\",\"rd\",\"over\",0,0,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "Top 10 PIUs with the most open critical defects",
+  "title": "Top 10 PIUs by open critical defects",
+  "sql": "SELECT piu_name AS \"PIU\", ro_name AS \"Regional Office\", COUNT(*) AS \"Open critical defects\" FROM defects WHERE status = 'Open' AND is_critical GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 10",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"piu\",\"desc\",10,\"om\",\"rd\",\"open\",0,1,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "Average time to close potholes by state",
+  "title": "Days to close pothole defects, by state",
+  "sql": "SELECT state_name AS \"State\", MEDIAN(days_to_close) AS \"Median days to close\", ROUND(AVG(days_to_close), 1) AS \"Average days\", COUNT(*) AS \"Closed potholes\" FROM defects WHERE status = 'Closed' AND defect_type ILIKE 'pothole' AND days_to_close IS NOT NULL GROUP BY 1 ORDER BY 2 DESC",
+  "assumptions": "",
+  "fp": "[\"defects\",\"tat\",0,0,0,0,\"state\",\"\",0,\"om\",\"rd\",\"\",0,0,\"2\",\"\",\"\",\"\",\"\",\"74\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "How many defects were raised this month in Rajasthan?",
+  "title": "Defects raised this month (to date) in Rajasthan",
+  "sql": "WITH p2 AS (SELECT CAST(date_trunc('month', as_of_date) AS DATE) AS d0, as_of_date AS d1 FROM snapshot) SELECT COUNT(*) AS \"Defects raised\" FROM defects d, p2 WHERE d.state_name ILIKE '%rajasthan%' AND d.raised_date BETWEEN p2.d0 AND p2.d1",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"\",\"\",0,\"om\",\"rd\",\"\",0,0,\"2\",\"\",\"24\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"2496-2501\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "Percentage of open defects past due by RO",
+  "title": "Share of open defects that are past due, by Regional Office",
+  "sql": "SELECT ro_name AS \"Regional Office\", ROUND(100.0 * COUNT(*) FILTER (WHERE is_past_due) / NULLIF(COUNT(*), 0), 1) AS \"Past due %\", COUNT(*) FILTER (WHERE is_past_due) AS \"Past due\", COUNT(*) AS \"Open defects\" FROM defects WHERE status = 'Open' GROUP BY 1 ORDER BY 2 DESC",
+  "assumptions": "",
+  "fp": "[\"defects\",\"pct\",0,0,0,0,\"ro\",\"\",0,\"om\",\"rd\",\"over\",0,0,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "Defects raised by month this year",
+  "title": "Defects raised in each month of this year",
+  "sql": "WITH p2 AS (SELECT CAST(date_trunc('year', as_of_date) AS DATE) AS d0, as_of_date AS d1 FROM snapshot) SELECT strftime(date_trunc('month', d.raised_date), '%b %Y') AS \"Month\", COUNT(*) AS \"Defects raised\" FROM defects d, p2 WHERE d.raised_date BETWEEN p2.d0 AND p2.d1 GROUP BY date_trunc('month', d.raised_date) ORDER BY date_trunc('month', d.raised_date)",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"month\",\"\",0,\"om\",\"rd\",\"\",0,0,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"2192-2501\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "How many O&M projects have not started reporting defects?",
+  "title": "O&M projects that have not started reporting defects",
+  "sql": "SELECT COUNT(*) AS \"Projects not reporting defects\" FROM upc_projects WHERE NOT has_started_reporting_defects",
+  "assumptions": "",
+  "fp": "[\"projects\",\"count\",0,0,0,1,\"\",\"\",0,\"om\",\"rd\",\"\",0,0,\"2\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "How many ATR rejected defects are there in RO Patna?",
+  "title": "Open defects with ATR rejected by AE/IE in RO Patna",
+  "sql": "SELECT COUNT(*) AS \"ATR rejected defects\" FROM defects WHERE ro_name ILIKE '%patna%' AND atr_stage = 'ATR rejected by AE/IE'",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"\",\"\",0,\"om\",\"rd\",\"\",3,0,\"2\",\"46\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "In RO Hyderabad which piu has the most outstanding defects",
+  "title": "Open defects by PIU in RO Hyderabad",
+  "sql": "SELECT piu_name AS \"PIU\", COUNT(*) AS \"Open defects\", COUNT(*) FILTER (WHERE is_past_due) AS \"of which past due\" FROM defects WHERE ro_name ILIKE '%hyderabad%' AND status = 'Open' GROUP BY 1 ORDER BY 2 DESC",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"piu\",\"desc\",0,\"om\",\"rd\",\"open\",0,0,\"2\",\"14\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "In RO Hyderabad, which piu has the highest defects open",
+  "title": "Open defects by PIU in RO Hyderabad",
+  "sql": "SELECT piu_name AS \"PIU\", COUNT(*) AS \"Open defects\", COUNT(*) FILTER (WHERE is_past_due) AS \"of which past due\" FROM defects WHERE ro_name ILIKE '%hyderabad%' AND status = 'Open' GROUP BY 1 ORDER BY 2 DESC",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"piu\",\"desc\",0,\"om\",\"rd\",\"open\",0,0,\"2\",\"14\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "In RO Hyderabad, which piu has the highest open delayed defects",
+  "title": "Open and past-due defects by PIU in RO Hyderabad",
+  "sql": "SELECT piu_name AS \"PIU\", COUNT(*) AS \"Open & past due\" FROM defects WHERE ro_name ILIKE '%hyderabad%' AND is_past_due GROUP BY 1 ORDER BY 2 DESC",
+  "assumptions": "",
+  "fp": "[\"defects\",\"count\",0,0,0,0,\"piu\",\"desc\",0,\"om\",\"rd\",\"over\",0,0,\"2\",\"14\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "What are the projects in the Hyderabad which are not doing joint inspections at all",
+  "title": "Projects in RO Hyderabad that have never had a joint inspection",
+  "sql": "SELECT p.upc AS \"UPC\", p.project_name AS \"Project\", p.piu_name AS \"PIU\" FROM upc_projects p WHERE p.ro_name ILIKE '%hyderabad%' AND NOT EXISTS (SELECT 1 FROM inspections i WHERE i.upc = p.upc AND i.completed_date IS NOT NULL) ORDER BY 3, 1",
+  "assumptions": "",
+  "fp": "[\"inspections\",\"count\",1,1,0,0,\"\",\"\",0,\"om\",\"cd\",\"\",0,0,\"2\",\"14\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]",
+  "fp_as_of": "2026-11-06"
+ },
+ {
+  "question": "how many projects are there in the agency named \"G R infra projects limited\"",
+  "title": "Projects (UPC) and contracts where the agency is G R Infraprojects Limited",
+  "sql": "SELECT COUNT(DISTINCT upc) AS \"Projects\", COUNT(*) AS \"Contracts\", string_agg(DISTINCT agency_name, ' | ') AS \"Agency name as stored\" FROM projects WHERE name_match(agency_name, 'G R infra projects limited')",
+  "assumptions": "Agency names are compared on letters and digits only (Limited / Ltd / M/s ignored).",
+  "fp": null,
+  "fp_as_of": "2026-11-06"
+ }
+]

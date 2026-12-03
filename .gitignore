@@ -1,0 +1,25 @@
+# Files that must never be committed.
+
+# ---- secrets and private configuration ----
+api/
+config/project_config.json
+*.env
+.env*
+
+# ---- data: stays on the PC / in S3, never in the repository ----
+data/*
+!data/README.md
+dashboard/site/data/
+build/enc/
+sql/rendered/
+
+# ---- local state and logs ----
+ask_service/logs/
+ask_service/config.json
+ask_service/saved_questions.json
+
+# ---- tools and caches ----
+libs/
+node_modules/
+__pycache__/
+*.pyc

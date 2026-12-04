@@ -4,6 +4,8 @@ A browser dashboard for NHAI road-maintenance data (defects, joint inspections, 
 
 The project specification is in `Highway_Pulse_Standalone_Master_System_Prompt - v3.md` (v2 is the earlier version). This README describes what the code in this repository does. **`docs/PROJECT_GUIDE.md`** explains the approach, the data dictionary, the rules, the code, the AI integration, the libraries and the working protocols in detail.
 
+**New to the project? Start with [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md)**: which private files to get, what to install, and how to build, run and check everything with Python, step by step.
+
 ---
 
 ## 1. How it works
@@ -35,6 +37,7 @@ build/enc/*.b64 ──► build/build_site.py ──► dashboard/site/     Duck
 .
 ├── README.md                     this file
 ├── Highway_Pulse_Standalone_Master_System_Prompt - v3.md   project specification (v2 = earlier version)
+├── docs/GETTING_STARTED.md       step-by-step setup and running for a new team member
 ├── docs/PROJECT_GUIDE.md         detailed guide for the team
 ├── .gitignore                    keeps data, keys, logs and private configuration out of Git
 ├── config/

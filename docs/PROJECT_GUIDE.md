@@ -304,6 +304,8 @@ Models are picked automatically from the key's model list (newest stable Flash-L
 
 ## 14. How to start (new team member)
 
+The full step-by-step version, with the files to hand over, tested versions and troubleshooting, is `docs/GETTING_STARTED.md`. In short:
+
 1. Clone the repository.
 2. Get from the project lead: `project_config.json`, an AI key, and the latest Parquet files (or Redshift access).
 3. Put `project_config.json` in `config/`, the key file in `api/`, the Parquet files in `data/`.

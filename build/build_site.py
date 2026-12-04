@@ -29,7 +29,7 @@ for fam, pkg, ws in [('Source Serif 4', 'source-serif-4', (500, 600, 700)), ('In
         faces.append("@font-face{font-family:'%s';font-style:normal;font-weight:%d;font-display:swap;src:url(fonts/%s) format('woff2')}" % (fam, w, fn))
 wr('app.css', '\n'.join(faces) + '\n' + rd(os.path.join(B, 'app', 'app.css')))
 # app code
-js = '\n'.join(rd(os.path.join(B, 'app', f)) for f in ['core.js', 'ui.js', 'pulse.js', 'map.js', 'monthly.js', 'regional.js', 'defects.js', 'inspections.js', 'ask.js', 'guide.js', 'projects.js'])
+js = '\n'.join(rd(os.path.join(B, 'app', f)) for f in ['core.js', 'ui.js', 'pulse.js', 'map.js', 'monthly.js', 'regional.js', 'defects.js', 'inspections.js', 'ask.js', 'guide.js', 'chat.js', 'projects.js'])
 wr('app.js', js)
 # assets
 os.makedirs(os.path.join(out, 'assets', 'photos'), exist_ok=True)

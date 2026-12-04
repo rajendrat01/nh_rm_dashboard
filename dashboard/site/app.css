@@ -750,3 +750,60 @@ nav.tabs button.asktab svg{color:#b8860b}
 @keyframes gdrop{0%{transform:translateY(-42px) scale(.4);opacity:0}100%{transform:none;opacity:1}}
 .btn.g-btn{background:linear-gradient(135deg,var(--accent),#7a5cff);border-color:transparent;color:#fff;box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 45%,transparent)}
 @media (prefers-reduced-motion:reduce){#guide *,.g-pin,.g-pin *,.fchip.g-pop,.g-glow{animation:none!important;transition:none!important}}
+/* ---------- chat: "Ask about the data" on every page (chat.js) ---------- */
+.chat-fab{position:fixed;right:22px;bottom:22px;z-index:56;display:inline-flex;align-items:center;gap:9px;padding:12px 18px 12px 14px;border-radius:999px;border:0;cursor:pointer;
+  background:linear-gradient(135deg,var(--accent),#5b45d6);color:#fff;font-weight:600;font-size:13.5px;box-shadow:0 10px 30px color-mix(in srgb,var(--accent) 45%,transparent),0 2px 6px rgba(0,0,0,.2);transition:transform .15s,box-shadow .15s}
+.chat-fab:hover{transform:translateY(-2px);box-shadow:0 14px 36px color-mix(in srgb,var(--accent) 55%,transparent),0 2px 6px rgba(0,0,0,.2)}
+.chat-fab svg{width:22px;height:22px;flex:none}
+.chat-fab.open{opacity:.0;pointer-events:none}
+.chat-fab .chat-dot{position:absolute;top:6px;right:8px;width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px #fff}
+.chat-fab[hidden],.chat[hidden]{display:none}
+.chat{position:fixed;right:22px;bottom:22px;z-index:55;width:min(470px,calc(100vw - 32px));height:min(740px,calc(100vh - 200px));display:flex;flex-direction:column;
+  background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 70px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.12);overflow:hidden;
+  opacity:0;transform:translateY(14px) scale(.98);transform-origin:bottom right;transition:opacity .2s,transform .2s,width .25s}
+.chat.on{opacity:1;transform:none}
+.chat.wide{width:min(860px,calc(100vw - 32px))}
+.chat-head{display:flex;align-items:center;gap:8px;padding:12px 12px 12px 16px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--accent) 6%,var(--surface))}
+.chat-mark{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),#5b45d6);color:#fff;flex:none}
+.chat-mark svg{width:18px;height:18px}
+.chat-title{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.2}
+.chat-title b{font-size:14.5px}.chat-title small{font-size:11.5px;color:var(--muted)}
+.chat-head .ib{height:30px;min-width:30px;padding:0 8px;font-size:13px}
+.chat-body{flex:1;overflow-y:auto;overflow-x:hidden;padding:14px 14px 6px}
+.chat-hello p{margin:0 0 10px;font-size:13px;color:var(--ink-2);line-height:1.5}
+.chat-hello .askmode{margin:0 0 12px}
+.chat-sugcap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:4px 0 6px}
+.chat-hello .asksug{margin:0 0 8px;gap:6px}
+.chat-hello .asksug button{text-align:left;font-size:12.5px;padding:7px 11px;border-radius:12px}
+.chat-help{border-top:1px solid var(--line);padding:10px 14px;max-height:40%;overflow:auto;background:var(--surface-2)}
+.chat-help[hidden]{display:none}
+.chat-help .ct{font-weight:600;font-size:12.5px}
+.chat .askgrid{grid-template-columns:1fr 1fr;gap:8px 14px}
+.chat-input{display:flex;gap:8px;padding:10px 12px 12px;border-top:1px solid var(--line);background:var(--surface)}
+.chat-input input{flex:1;min-width:0;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-2);color:var(--ink);font-size:14px;outline:0}
+.chat-input input:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent)}
+.chat-input .btn{border-radius:12px;padding:10px 16px}
+/* the conversation: newest at the bottom; the question as a bubble on the right, the answer below it */
+.chat #askOut{flex-direction:column-reverse;gap:14px;margin:6px 0 8px}
+.chat .ask-card{display:flex;flex-direction:column;background:transparent;border:0;box-shadow:none;border-radius:0;overflow:visible}
+.chat .ask-q{align-self:flex-end;margin:0 0 8px auto;max-width:85%;width:fit-content;padding:9px 13px;border:0;border-radius:16px 16px 4px 16px;background:var(--accent);color:#fff;font-family:var(--sans);font-size:13.5px}
+.chat .ask-q span{display:none}
+.chat .ask-a{padding:12px 14px;border:1px solid var(--line);border-radius:4px 16px 16px 16px;background:var(--surface);box-shadow:var(--shadow)}
+.chat .ask-head{font-size:18px}
+.chat .ask-head[style]{font-size:16px!important}
+.chat .ask-bars{max-width:none}
+.chat .ask-bars .hb{grid-template-columns:minmax(90px,38%) 1fr 70px}
+.chat .ask-tbl{max-height:260px}
+.chat .ask-act{gap:6px}.chat .ask-act .btn{padding:7px 11px;font-size:12px}
+.chat .ask-ms{flex-basis:100%;margin-left:0}
+.chat .ask-cols{height:130px}
+@media (max-width:640px){.chat,.chat.wide{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0}.chat-fab{right:14px;bottom:14px}.chat-fab span{display:none}.chat-fab{padding:14px}}
+@media (prefers-reduced-motion:reduce){.chat,.chat-fab{transition:none}}
+/* "Did you mean": options the reader can pick instead of a number */
+.ask-opts{display:flex;flex-direction:column;gap:6px;margin:12px 0 4px}
+.ask-opt{display:flex;align-items:baseline;justify-content:space-between;gap:12px;text-align:left;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);color:var(--ink);font:inherit;font-size:13.5px;cursor:pointer;transition:border-color .15s,background .15s}
+.ask-opt::before{content:'▸';color:var(--accent);margin-right:-4px}
+.ask-opt span{flex:1}
+.ask-opt em{font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap}
+.ask-opt:hover,.ask-opt:focus-visible{border-color:var(--accent);background:var(--sel);outline:0}
+.ask-opt.on{border-color:var(--accent);background:var(--sel)}

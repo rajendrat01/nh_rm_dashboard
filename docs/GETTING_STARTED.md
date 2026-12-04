@@ -13,7 +13,7 @@ GitHub has the **code and documents only**. These files are private and are hand
 | File | Size | Needed for | Put it in |
 |---|---|---|---|
 | `project_config.json` | ~1 KB | export SQL, photo links, the exclusion-list switch | `config\` |
-| AI key — a text file holding your Gemini key | tiny | AI answers on the Ask page | `api\` (any file name) |
+| AI key — a text file holding your Gemini key | tiny | AI answers in the chat | `api\` (any file name) |
 | `projects_000.parquet`, `defects_000.parquet`, `inspections_000.parquet`, `alignments_000.parquet`, `images_000.parquet` | ~163 MB | AI answers, and building the dashboard | `data\` |
 | *optional:* the built dashboard data folder | ~71 MB | skipping the build (step 6, option A) | `dashboard\site\data\` |
 
@@ -103,18 +103,23 @@ python ask_service\ask_server.py
 ```
 The window shows the data date, the counts and the AI models, then opens `http://localhost:8000` in your browser. Keep the window open; close it (or press Ctrl+C) to stop. The same as double-clicking `ask_service\start_ask.bat`.
 
-**Without the Ask program:** double-click `dashboard\site\index.html`. Every page works; the Ask page uses its built-in reader only.
+**Without the Ask program:** double-click `dashboard\site\index.html`. Every page works; the chat uses its built-in reader only.
 
 ## 8. Check it works
 
 1. **Pulse page:** the headline, KPI cards and map show numbers, and the footer gives the snapshot date.
-2. **Ask page:** the top line says "AI answers are on". Ask *"How many past-due defects are there in RO Patna?"*; the steps appear live, then the answer, the SQL and the buttons.
+2. **Chat:** click **Ask about the data** at the bottom right; the top line says "AI answers are on". Ask *"How many past-due defects are there in RO Patna?"*; the steps appear live, then the answer, the SQL and the buttons.
 3. Click **▶ Guide me**: the filters are set through the Filters panel and the page opens.
 4. Run the checks — all must pass:
    ```
    python ask_service\check_ask.py
    ```
    Expected last line: `21 of 21 passed.` (or double-click `ask_service\run_checks.bat`).
+5. Test your own questions in bulk: list them in `ask_service\test_questions.txt` (one per line), then
+   ```
+   python ask_service\test_questions.py
+   ```
+   Each question is printed as `ok` (answered), `none` (answered, no rows), `ask?` (asked back with "did you mean" options, which are listed) or `FAIL` (not answered, with the reason), and a CSV report is written to `ask_service\test_reports\`. Add `--fresh` to test the AI itself, without saved answers. Check the answers, not only the count: a question the data cannot answer (for example "how many bridges are there on NH 44") should be asked back with close questions, not answered as a different question.
 
 ## 9. Load a new data snapshot
 
@@ -137,7 +142,7 @@ The window shows the data date, the counts and the AI models, then opens `http:/
 | You change | Then |
 |---|---|
 | Page code in `build\app\` | `python build\build_app_js.py`, refresh the browser with Ctrl+F5. Never edit `dashboard\site\app.js` directly — it is generated. |
-| `ask_service\table_note.md`, `view_note.md`, `rules.sql` or `ask_server.py` | restart the Ask program, run `python ask_service\check_ask.py` — 21 of 21 must pass |
+| `ask_service\table_note.md`, `view_note.md`, `clarify_note.md`, `rules.sql` or `ask_server.py` | restart the Ask program, run `python ask_service\check_ask.py` — 21 of 21 must pass |
 | A report rule | change it in every place listed in `docs/PROJECT_GUIDE.md` section 6, rebuild, run the checks |
 | The exclusion list on / off | `apply_exclusion_list` in `config\project_config.json` (`true` / `false`), then rebuild (step 6B) and restart the Ask program |
 
@@ -169,7 +174,7 @@ Create `ask_service\config.json` (not committed), for example:
 | `Data file not found: ...data\projects_000.parquet` | Parquet files missing or misnamed | put the five files in `data\` with the exact names |
 | "No API key found" / "AI answers are off" | no key file in `api\` and no environment variable | put the key in a text file in `api\`, or set `GEMINI_API_KEY` |
 | "The AI service did not answer" | network blocks Google, or the model is busy | try again; on an office network that blocks it, use another network. Saved answers still work. |
-| The first question after opening Ask gets the built-in reader | the page asked before its check for the Ask program finished | ask again a second later |
+| The first question, asked the moment the page opened, gets the built-in reader | the page asked before its check for the Ask program finished | ask again a second later |
 | Old or unexpected numbers on `http://localhost:8000` | another copy of the Ask program is still running — Windows lets two copies use port 8000 without an error | close every Ask program window (or end the extra `python.exe` in Task Manager), then start one; or set another `port` in `ask_service\config.json` |
 | "Could not load the data … not found" | `dashboard\site\data\` missing | build (step 6B) or copy the built data folder |
 | Map is dark / no satellite picture | online map tiles blocked | use the **India** base map (works offline) |

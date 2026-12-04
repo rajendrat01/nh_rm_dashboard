@@ -1,6 +1,6 @@
 # Highway Pulse — NHAI Road Maintenance Dashboard
 
-A browser dashboard for NHAI road-maintenance data (defects, joint inspections, projects), built from Amazon Redshift exports. It includes an **Ask** page where plain-English questions are answered with read-only SQL written by an AI model, and a **Guide me** walk-through that takes the user to the answer on the dashboard.
+A browser dashboard for NHAI road-maintenance data (defects, joint inspections, projects), built from Amazon Redshift exports. It includes an **Ask** chatbot — the **Ask about the data** button at the bottom right of every page — where plain-English questions are answered with read-only SQL written by an AI model, and a **Guide me** walk-through that takes the user to the answer on the dashboard.
 
 The project specification is in `Highway_Pulse_Standalone_Master_System_Prompt - v3.md` (v2 is the earlier version). This README describes what the code in this repository does. **`docs/PROJECT_GUIDE.md`** explains the approach, the data dictionary, the rules, the code, the AI integration, the libraries and the working protocols in detail.
 
@@ -65,6 +65,7 @@ build/enc/*.b64 ──► build/build_site.py ──► dashboard/site/     Duck
     ├── view_note.md                  instructions for the dashboard view behind "Show me" / "Guide me"
     ├── seed_questions.json           ready-made answers for the suggested questions
     ├── check_ask.py, run_checks.bat  21 test questions compared with reference queries
+    ├── test_questions.py, test_questions.txt   batch test: a list of questions → report of what was answered
     ├── start_ask.bat                 starts the Ask program
     └── README.md                     the Ask program in detail
 ```
@@ -98,13 +99,15 @@ Not committed (created locally): `config/project_config.json`, `api/` (AI key), 
 
 ## 5. The dashboard
 
-Pages: **Pulse** (headline, KPI cards with 12-month trends, map of open defects, backlog curve, ATR stages, RO pulse, raised vs closed, top defect types) · **Network map** (India / streets / satellite / OSM base maps, state and district boundaries, points / heatmap / 3-D, search by UPC, UCC, defect code or district, photos on hover) · **Month-wise** (open and past-due backlog at each month end, raised vs closed, RO × month heat-map) · **Regional tables** (RO → PIU → project, joint-inspection summary) · **Defect details** (every defect, defect and ATR photos, CSV export) · **Joint inspections** · **Ask** · **Projects** (which projects are in the report, which have not started reporting, and why others are out).
+Pages: **Pulse** (headline, KPI cards with 12-month trends, map of open defects, backlog curve, ATR stages, RO pulse, raised vs closed, top defect types) · **Network map** (India / streets / satellite / OSM base maps, state and district boundaries, points / heatmap / 3-D, search by UPC, UCC, defect code or district, photos on hover) · **Month-wise** (open and past-due backlog at each month end, raised vs closed, RO × month heat-map) · **Regional tables** (RO → PIU → project, joint-inspection summary) · **Defect details** (every defect, defect and ATR photos, CSV export) · **Joint inspections** · **Projects** (which projects are in the report, which have not started reporting, and why others are out).
 
 Filters (top bar) cascade: tenant, Regional Office, PIU, state, corridor, national highway, agency, implementation mode, project (UPC), source, defect type, asset, status, ATR stage, critical, raised-date range, source rule, rule version. Project scope (O&M / other maintenance / all) is the switch in the header. Default view: NHAI, O&M projects, source rule on.
 
 `dashboard/site/config.js` holds only non-secret settings: `dataUrl` (where the data files are), `askUrl` (the Ask API) and `version`.
 
-## 6. Ask — AI answers
+## 6. Ask — AI answers (the chatbot)
+
+The **Ask about the data** button at the bottom right of every page opens a chat panel (`build/app/chat.js`): suggested questions, the conversation (newest at the bottom), and the input box. Show me and Guide me fold the chat away to show the dashboard; the button brings it back with the conversation kept. The chat uses the Ask engine described below.
 
 The full description is in `ask_service/README.md`. In short:
 
@@ -131,10 +134,11 @@ Answers: 👍 marks a saved answer as verified; 👎 stops it being reused.
    python build_data.py ../data enc
    python build_site.py enc ../dashboard/site
    ```
-6. **Open** `dashboard/site/index.html` (built-in answers on the Ask page), **or** start the Ask program for AI answers:
+6. **Open** `dashboard/site/index.html` (built-in answers in the chat), **or** start the Ask program for AI answers:
    - put an AI provider key in a text file in `api/` (repository root) or in an environment variable (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `GROK_API_KEY` or `GROQ_API_KEY`);
    - double-click `ask_service/start_ask.bat` (or `python ask_service/ask_server.py`) and use `http://localhost:8000`.
 7. **Checks:** `ask_service/run_checks.bat` runs the 21 test questions. The expected values are computed from the data, so the checks work on any snapshot.
+8. **Batch test of any questions:** put questions in `ask_service/test_questions.txt` (one per line) and run `python ask_service/test_questions.py` (add `--fresh` to ignore saved answers and test the AI itself). It prints which were answered, how, and the first values, and writes `ask_service/test_reports/report_<date>.csv`. Saved answers and logs are not changed.
 
 Page code only changed (`build/app/*`)? `python build/build_app_js.py` rewrites `dashboard/site/app.js` and `app.css` without rebuilding the data.
 
@@ -154,7 +158,7 @@ The Ask program calls the AI provider directly and does not need MCP. For people
 |---|---|
 | Amazon Redshift MCP (AWS Labs) | Explore source schemas and test SQL with a read-only database user |
 | Amazon S3 / CloudWatch MCP (AWS Labs) | Check exports and scheduled jobs, once the data refresh is automated |
-| Browser automation (Playwright) | Repeatable tests of the dashboard pages, Ask and Guide me |
+| Browser automation (Playwright) | Repeatable tests of the dashboard pages, the chat and Guide me |
 
 ## 10. Known limitations
 

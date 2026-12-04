@@ -17,6 +17,7 @@ sql/rendered/
 ask_service/logs/
 ask_service/config.json
 ask_service/saved_questions.json
+ask_service/test_reports/
 
 # ---- tools and caches ----
 libs/

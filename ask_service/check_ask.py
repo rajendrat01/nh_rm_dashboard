@@ -26,7 +26,7 @@ CHECKS = [
     ("Which RO has the highest joint inspection coverage in October 2026?", f"SELECT p.ro_name, ROUND(100.0 * COUNT(DISTINCT i.upc) / COUNT(DISTINCT p.upc), 1) FROM projects p LEFT JOIN inspections i ON i.upc = p.upc AND i.completed_date {OCT} GROUP BY 1 ORDER BY 2 DESC LIMIT 1", 'top'),
     ("How many O&M projects have not started reporting defects?", "SELECT COUNT(DISTINCT upc) FROM projects WHERE NOT has_started_reporting_defects", 'any'),
     ("How many defects were closed in October 2026?", f"SELECT COUNT(*) FROM defects WHERE closed_date {OCT}", 'any'),
-    ("What are the projects in Hyderabad which are not doing joint inspections at all?", "SELECT COUNT(DISTINCT upc) FROM projects p WHERE ro_name ILIKE '%hyderabad%' AND NOT EXISTS (SELECT 1 FROM inspections i WHERE i.upc = p.upc AND i.completed_date IS NOT NULL)", 'count'),
+    ("What are the projects in RO Hyderabad which are not doing joint inspections at all?", "SELECT COUNT(DISTINCT upc) FROM projects p WHERE ro_name ILIKE '%hyderabad%' AND NOT EXISTS (SELECT 1 FROM inspections i WHERE i.upc = p.upc AND i.completed_date IS NOT NULL)", 'count'),
     ("How many joint inspections are pending?", "SELECT COUNT(*) FROM inspections WHERE status = 'Pending'", 'any'),
     ("How many critical defects are open?", "SELECT COUNT(*) FROM defects WHERE status = 'Open' AND is_critical", 'any'),
     ("Past due defects by RO, highest first", "SELECT ro_name, COUNT(*) FROM defects WHERE is_past_due GROUP BY 1 ORDER BY 2 DESC LIMIT 1", 'top'),

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Highway Pulse – NHAI Road Maintenance</title>
 <link rel="stylesheet" href="lib/maplibre-gl.css">
-<link rel="stylesheet" href="app.css?v=202612031653">
+<link rel="stylesheet" href="app.css?v=202612041730">
 </head>
 <body>
 <div id="loader"><div class="lc">
@@ -41,7 +41,6 @@
       <button data-p="regional"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>Regional tables</button>
       <button data-p="defects"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Defect details</button>
       <button data-p="inspections"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Joint inspections</button>
-      <button data-p="ask" class="asktab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>Ask</button>
       <button data-p="projects"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20 10 4h4l6 16M7 13h10"/></svg>Projects</button>
     </nav>
     <div class="fbar" id="fbar"></div>
@@ -232,18 +231,30 @@
   </section>
 </div></div>
 
-<!-- ============ ASK ============ -->
-<div class="page" id="p-ask"><div class="wrap">
-  <div class="askhero">
-    <div class="eyebrow"><span>Ask Highway Pulse</span><i></i></div>
-    <h1 class="head">Ask anything about defects, inspections and projects.</h1>
-    <p class="lede">Type a question in plain English. You get the answer as a table you can export, with the query that produced it. Unless you say otherwise, answers cover NHAI and O&amp;M projects, not your current filters.</p>
-    <div class="askmode" id="askMode"></div>
-    <div class="askbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg><input id="askQ" placeholder="e.g. Which RO has the highest percentage of joint inspections in October?" autocomplete="off"><button class="btn pri" id="askGo">Ask</button></div>
-    <div class="asksug" id="askSug"></div>
+<!-- ============ CHAT: "Ask about the data" — on every page (build/app/chat.js) ============ -->
+<button id="chatFab" class="chat-fab" hidden aria-label="Ask about the data" aria-controls="chat" aria-expanded="false">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M12 8.2l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z" fill="currentColor" stroke="none"/></svg>
+  <span>Ask about the data</span><i class="chat-dot" hidden></i>
+</button>
+<section id="chat" class="chat" hidden role="dialog" aria-label="Ask about the data">
+  <header class="chat-head">
+    <span class="chat-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></span>
+    <div class="chat-title"><b>Ask Highway Pulse</b><small>Defects · joint inspections · projects</small></div>
+    <button class="ib" id="chatHelpBtn" title="What can I ask?" aria-label="What can I ask?">?</button>
+    <button class="ib" id="chatWide" title="Wider / narrower" aria-label="Wider or narrower">⤢</button>
+    <button class="ib" id="chatClear" title="Clear the conversation" aria-label="Clear the conversation">⟲</button>
+    <button class="ib" id="chatClose" title="Close (Esc)" aria-label="Close">✕</button>
+  </header>
+  <div class="chat-body" id="chatBody">
+    <div class="chat-hello" id="chatHello">
+      <p>Ask in plain English. You get the answer as a table, the query that produced it, and a button that shows it on the dashboard. Unless you say otherwise, answers cover NHAI and O&amp;M projects, not your current filters.</p>
+      <div class="askmode" id="askMode"></div>
+      <div class="chat-sugcap">Try one of these</div>
+      <div class="asksug" id="askSug"></div>
+    </div>
+    <div id="askOut"></div>
   </div>
-  <div id="askOut"></div>
-  <div class="askhelp card"><div class="ct">What it understands</div><div class="askgrid">
+  <div class="chat-help" id="chatHelp" hidden><div class="ct">What it understands</div><div class="askgrid">
     <div><b>Count</b><span>defects · joint inspections · projects · length (km)</span></div>
     <div><b>Status</b><span>open · closed · past due · within time · critical · ATR not submitted / pending verification / rejected</span></div>
     <div><b>Where</b><span>RO · state · PIU · district · NH number · UPC/UCC · tenant (NHAI, MoRTH, NHIDCL)</span></div>
@@ -251,7 +262,8 @@
     <div><b>Break down by</b><span>RO · PIU · state · district · month · defect type · source · asset · NH · contractor · mode</span></div>
     <div><b>Measures</b><span>how many · percentage / share / coverage · average or median days to close · age of open defects · highest / lowest / top N · not inspected</span></div>
   </div></div>
-</div></div>
+  <div class="chat-input"><input id="askQ" placeholder="Ask about defects, inspections, projects…" autocomplete="off" aria-label="Your question"><button class="btn pri" id="askGo">Ask</button></div>
+</section>
 
 <!-- ============ PROJECTS ============ -->
 <div class="page" id="p-projects"><div class="wrap">
@@ -291,10 +303,10 @@
 </div></div>
 <div id="tip"></div><div class="toast" id="toast"></div>
 
-<script src="config.js?v=202612031653"></script>
+<script src="config.js?v=202612041730"></script>
 <script src="lib/maplibre-gl.js"></script>
 <script src="lib/deck.min.js"></script>
 <script id="d-photos" type="application/json">["assets/photos/cal_photo_09.jpg", "assets/photos/cal_photo_07.jpg", "assets/photos/cal_photo_03.jpg", "assets/photos/cal_photo_04.jpg", "assets/photos/cal_photo_02.jpg", "assets/photos/cal_photo_05.jpg", "assets/photos/cal_photo_08.jpg", "assets/photos/cal_photo_06.jpg", "assets/photos/cal_photo_01.jpg"]</script>
-<script src="app.js?v=202612031653"></script>
+<script src="app.js?v=202612041730"></script>
 </body>
 </html>

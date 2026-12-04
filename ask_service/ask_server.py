@@ -351,6 +351,39 @@ class Rejected(Exception):
     pass
 
 
+# --------------------------------------------------------------------------- NH numbers (same rules as the nh_match macro)
+def nh_split(v):
+    return re.split(r',|&|/| AND ', str(v or '').upper())
+
+
+def nh_norm(t):
+    return re.sub(r'^(NH)?0*', '', re.sub(r'[^A-Z0-9]', '', str(t or '').strip().upper()))
+
+
+# "NH 44", "NH-44", "nh44", "national highway 44"
+NH_MENTION = re.compile(r'\b(?:nh|national\s+highway)\s*[-#.]?\s*(\d{1,4}[a-z]{0,2})\b', re.I)
+
+
+def _edits(a, b):
+    """Edit distance between two short strings (NH numbers)."""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+# words that show a question is about this data (only then is a place name worth asking about)
+_TOPIC = re.compile(r'defect|issue|pothole|crack|complaint|repair|inspect|\bjis?\b|project|contract|\bupcs?\b|\bkms?\b|kilomet|length'
+                    r'|\batr\b|stretch|backlog|overdue|past.due|delayed|pending|outstanding|unresolved|critical|rectif|closed|raised|\bopen\b'
+                    r'|contractor|agency|concessionaire|corridor|asset|bridge|culvert|pavement|drain|status|coverage|\bdue\b', re.I)
+
+# questions that name other tenants or all projects use the all_* tables (table_note.md)
+_WIDE_SCOPE = re.compile(r'\b(all tenants|every tenant|morth|nhidcl|non[- ]?o&?m|all projects|other maintenance)\b', re.I)
+
+
 # --------------------------------------------------------------------------- dashboard view ("Show me")
 # The AI suggests where on the dashboard the answer can be seen. Every name in it is checked against the stored
 # names here; only stored spellings go to the page, and anything that does not match is dropped and reported.
@@ -449,6 +482,12 @@ class Data:
             regexp_replace(regexp_replace(lower(COALESCE(x, '')), '\b(m/s|ms|limited|ltd|pvt|private|the|company|co|inc|llp)\b', '', 'g'), '[^a-z0-9]', '', 'g')""")
         self.con.execute(r"""CREATE MACRO name_match(a, b) AS
             length(name_norm(b)) >= 4 AND regexp_replace(lower(COALESCE(a, '')), '[^a-z0-9]', '', 'g') LIKE '%' || name_norm(b) || '%'""")
+        # NH numbers are stored as typed ("44", "00044", "44, 765D", "19&44"): nh_match finds the exact NH in such a
+        # list, so NH 44 never matches 144, 344 or 44A (as LIKE '%44%' did)
+        self.con.execute(r"""CREATE MACRO nh_norm(x) AS
+            regexp_replace(regexp_replace(upper(trim(COALESCE(x, ''))), '[^A-Z0-9]', '', 'g'), '^(NH)?0*', '')""")
+        self.con.execute(r"""CREATE MACRO nh_match(col, n) AS
+            list_contains(list_transform(regexp_split_to_array(upper(COALESCE(col, '')), ',|&|/| AND '), lambda t: nh_norm(t)), nh_norm(n))""")
         # from here on the database can read nothing from disk or network, and settings are frozen
         self.con.execute("SET enable_external_access = false")
         self.con.execute("SET lock_configuration = true")
@@ -471,6 +510,13 @@ class Data:
             vals = [str(v) for (v,) in self.con.execute(f'SELECT DISTINCT {col} FROM {tbl} WHERE {col} IS NOT NULL').fetchall() if str(v).strip()]
             self.view_names[k] = [(_vkey(v, col), v) for v in vals]
         self.nh_tokens = {t.strip().upper() for (v,) in self.con.execute('SELECT DISTINCT nh_number FROM all_projects WHERE nh_number IS NOT NULL').fetchall() for t in str(v).split(',') if t.strip()}
+        # projects per NH (exact, normalised): in the report scope (NHAI O&M) and in all projects - for "did you mean"
+        self.nh_scope, self.nh_any = collections.Counter(), collections.Counter()
+        for (v, om) in self.con.execute("SELECT nh_number, is_om_scope AND tenant_name = 'NHAI' FROM all_upc_projects WHERE nh_number IS NOT NULL").fetchall():
+            for t in {nh_norm(x) for x in nh_split(v)} - {''}:
+                self.nh_any[t] += 1
+                if om:
+                    self.nh_scope[t] += 1
 
     def hints(self, question):
         q = ' ' + re.sub(r'\s+', ' ', question.lower()) + ' '
@@ -562,6 +608,10 @@ def rules_version():
     return h.hexdigest()[:10]
 
 
+# saved queries written before nh_match: NH 44 also matched 144 / 344 / 44A, so they are asked again
+LOOSE_NH = re.compile(r'nh_number\s+(not\s+)?i?like\b', re.I)
+
+
 class Saved:
     """Questions already answered. A hit skips the AI: the saved query is run again on the current data.
     Answers the AI wrote under an older table note are not reused (asked again), unless someone marked them 👍."""
@@ -599,7 +649,7 @@ class Saved:
                     key, it, by_meaning = k, v, True
                     if v.get('verified'):
                         break
-        if not it or it.get('disabled'):
+        if not it or it.get('disabled') or LOOSE_NH.search(it.get('sql') or ''):
             return None
         if it.get('source') == 'ai' and not it.get('verified') and it.get('rules') != self.version:
             return None
@@ -613,7 +663,7 @@ class Saved:
 
     def usable(self, it, as_of):
         """Whether a saved answer may be reused now (the same rules get() applies)."""
-        if not it or it.get('disabled'):
+        if not it or it.get('disabled') or LOOSE_NH.search(it.get('sql') or ''):
             return False
         if it.get('source') == 'ai' and not it.get('verified') and it.get('rules') != self.version:
             return False
@@ -704,6 +754,10 @@ class Asker:
         vn = os.path.join(HERE, 'view_note.md')
         if os.path.exists(vn):
             self.note += '\n\n' + open(vn, encoding='utf-8').read()
+        # NH numbers and what to do when the data cannot answer as asked (kept apart for the same reason)
+        cn = os.path.join(HERE, 'clarify_note.md')
+        if os.path.exists(cn):
+            self.note += '\n\n' + open(cn, encoding='utf-8').read()
         self.results = collections.OrderedDict()      # id -> (sql, title, saved key) for export / feedback
         self.saved = Saved()
         self.sem = threading.Semaphore(4)
@@ -765,6 +819,66 @@ class Asker:
                     view[vk] = [ch['to'] if _vkey(s, ch['col']) == _vkey(ch['from'], ch['col']) else s for s in view[vk]]
         return {'key': k, 'item': it, 'sql': sql, 'title': swap(it.get('title') or ''), 'assumptions': swap(it.get('assumptions') or ''), 'view': view, 'changed': changed}
 
+    def clarify(self, question):
+        """Checks the program makes before any answer, from the data itself (no AI). Returns a "did you mean"
+        reply, or None when the question can go ahead:
+          - an NH number that is not in the data (or has no project in the report scope): the closest ones that exist
+          - a name that is both an RO and a PIU (or a state), when the question does not say which: both, with counts"""
+        q = question
+        wide = bool(_WIDE_SCOPE.search(q))
+        pool = self.data.nh_any if wide else self.data.nh_scope
+        plural = lambda k, w: f'{k} {w}' + ('' if k == 1 else 's')
+        for m in NH_MENTION.finditer(q):
+            typed = m.group(1).upper(); n = nh_norm(typed)
+            if not n or pool.get(n):
+                continue
+            near = sorted(pool, key=lambda c: (_edits(n, c), not (c.startswith(n) or n.startswith(c)), -pool[c]))[:3]
+            opts = [{'question': q[:m.start()] + 'NH ' + c + q[m.end():], 'note': plural(pool[c], 'project')} for c in near]
+            k = self.data.nh_any.get(n, 0)
+            if not wide and k:
+                msg = f'NH {typed} has no NHAI O&M project in this data; it is on {plural(k, "project")} of other tenants or outside O&M. Did you mean:'
+                opts = opts[:2] + [{'question': q.rstrip(' ?.') + ' in all tenants and all projects?', 'note': plural(k, 'project')}]
+            else:
+                msg = f'NH {typed} is not in this data. The closest NH numbers that are:'
+            return {'ok': False, 'kind': 'clarify', 'by': 'program', 'message': msg, 'options': opts}
+        ql = ' ' + q.lower() + ' '
+        if not _TOPIC.search(ql):
+            return None                                    # not about this data ("weather in Delhi"): the AI says so
+        label = {'ro_name': ('a Regional Office', lambda t: 'RO ' + t), 'piu_name': ('a PIU', lambda t: t + ' PIU'), 'state_name': ('a state', lambda t: t + ' state')}
+        for w, cols in self.data.hints(q):
+            kinds = [c for c in ('ro_name', 'piu_name', 'state_name') if c in cols]
+            if len(kinds) < 2:
+                continue
+            e = re.escape(w)
+            if re.search(r'\b(ro|r\.o|regional office|piu|district|state|state of)\s*-?\s*' + e + r'\b|\b' + e + r'\s+(ro|r\.o|piu|district|state|regional office)\b', ql):
+                continue                                   # the question says which
+            if 'ro_name' in kinds and re.search(r'\bpius?\b', ql):
+                continue                                   # "which PIU in Patna ...": PIUs are counted, so Patna is the RO
+            T = w.title()
+            forms = []
+            for c in kinds:
+                n = self.data.con.execute(f"SELECT COUNT(DISTINCT upc) FROM {'all_upc_projects' if wide else 'upc_projects'} WHERE {c} ILIKE ?", ['%' + w + '%']).fetchone()[0]
+                if n:
+                    forms.append((c, n))
+            if len(forms) < 2:
+                continue
+            rx = re.compile(r'(?:\bthe\s+)?(?<![a-z0-9])' + e + r'(?![a-z0-9])', re.I)
+            opts = [{'question': rx.sub(label[c][1](T), q, count=1), 'note': plural(n, 'project')} for c, n in forms]
+            what = ' and '.join(label[c][0] for c, _ in forms)
+            return {'ok': False, 'kind': 'clarify', 'by': 'program', 'message': f'“{T}” is both {what}. Which one do you mean?', 'options': opts}
+        return None
+
+    def _options(self, raw, question):
+        """The questions the AI offers instead (when the data cannot answer as asked): at most 3, each one a
+        plain question that passes the same name checks."""
+        out, seen = [], {q_key(question)}
+        for o in (raw if isinstance(raw, list) else [])[:5]:
+            s = re.sub(r'\s+', ' ', str(o.get('question') if isinstance(o, dict) else o or '')).strip()
+            if not (8 <= len(s) <= 200) or q_key(s) in seen or self.clarify(s):
+                continue
+            seen.add(q_key(s)); out.append({'question': s, 'note': ''})
+        return out[:3]
+
     def allowed(self, ip):
         q, now = self.hits[ip], time.time()
         while q and now - q[0] > 60:
@@ -784,6 +898,13 @@ class Asker:
         # 1. asked before? run the saved query again on today's data - no AI call, no waiting
         fp = fp if isinstance(fp, str) and 0 < len(fp) < 2000 else None
         got = self.saved.get(question, as_of, fp)
+        # 0. a name or NH number that does not fit the data: ask back, with the options the data has. An answer
+        #    someone verified (👍) for exactly this question still wins - it was checked, so there is nothing to ask.
+        pre = self.clarify(question)
+        if pre and not (got and got[1].get('verified')):
+            say('clarify', by='program')
+            log({'ip': ip, 'question': question, 'ok': False, 'clarify': 'program', 'message': pre['message']})
+            return dict(pre, as_of=as_of, ms=int((time.time() - t0) * 1000))
         if got:
             key, it, by_meaning = got
             try:
@@ -824,7 +945,13 @@ class Asker:
             except Exception as e:      # the rewritten query did not run: ask the AI instead
                 log({'ip': ip, 'question': question, 'note': 'pattern answer failed, asking the AI: ' + str(e)[:200]})
                 say('retry', reason='the saved pattern did not fit this question; asking the AI')
-        # 2. new question: ask the AI
+        # 2. new question: ask the AI (a "did you mean" it gave for this question since the program started is reused)
+        if not hasattr(self, 'asked_back'):
+            self.asked_back = {}
+        ab = self.asked_back.get(q_key(question))
+        if ab and ab['as_of'] == as_of:
+            say('clarify', by='ai', saved=True)
+            return dict(ab, ms=int((time.time() - t0) * 1000), saved=True)
         if not self.model:
             return {'ok': False, 'kind': 'no_key', 'message': 'No API key was found on this PC, so AI answers are off.'}
         if not self.allowed(ip):
@@ -857,6 +984,10 @@ class Asker:
                     return {'ok': False, 'kind': 'ai_error', 'message': 'The AI service did not answer: ' + msg}
                 j = parse_reply(reply)
                 sql = j.get('sql')
+                opts = None if sql else self._options(j.get('options'), question)
+                if opts:                                   # the data cannot answer it as asked; the AI offers close questions
+                    last = ('clarify', str(j.get('message') or 'This data cannot answer that as asked.')[:300], None)
+                    break
                 if not sql:
                     last = ('no_answer', j.get('message') or 'This question cannot be answered from the report tables.', None)
                     if attempt == 1 and model != plan[1]:
@@ -887,6 +1018,11 @@ class Asker:
                 rec.update(ok=False, models=used, escalated=escalated, error=kind + ': ' + msg[:200], sql=bad_sql); log(rec)
                 out = {'ok': False, 'kind': kind, 'message': msg}
                 if bad_sql: out['sql'] = bad_sql
+                if kind == 'clarify':
+                    say('clarify', by='ai')
+                    out.update(by='ai', options=opts, as_of=as_of, model=f'{m.provider} · {used[-1]}')
+                    self.asked_back[q_key(question)] = dict(out)
+                    out['ms'] = int((time.time() - t0) * 1000)
                 return out
         self.saved.put(question, sql, j.get('title') or '', j.get('assumptions') or '', as_of, fp, j.get('view'))
         rid = self._remember(sql, j.get('title') or question, q_key(question))

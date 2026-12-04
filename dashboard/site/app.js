@@ -1533,6 +1533,9 @@ function askVocab() {
   for (const k in V) V[k].forEach(o => o.res = o.keys.map(x => new RegExp('(^|[^a-z0-9])' + reEsc(x) + '($|[^a-z0-9])')));
   return ASK.vocab = V;
 }
+// NH numbers are stored as typed ("44", "00044", "44, 765D", "19&44"); compare them in one form (same rule as nh_match)
+const nhNorm = t => String(t || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(NH)?0*/, '');
+function askNhTok() { return ASK.nhTok || (ASK.nhTok = PROJ.nh_number.v.map(s => s ? [...new Set(String(s).toUpperCase().split(/,|&|\/| AND /).map(nhNorm).filter(Boolean))] : [])) }
 // longest-first entity matching; removes matched text so shorter names don't double-match
 function grab(q, list) {
   const hits = []; let s = ' ' + q + ' ';
@@ -1607,7 +1610,10 @@ function parseQ(raw) {
   put('piu', ctx(V.piu, 'piu', 'piu'));
   put('district', ctx(V.district, 'district', 'district'));
   put('state', ctx(V.state, 'state of|state', 'state'));
-  if (!S.f.ro) { r = grab(q, V.ro); if (r.hits.length) { S.f.ro = r.hits; q = r.rest } }
+  if (!S.f.ro) { r = grab(q, V.ro); if (r.hits.length) { S.f.ro = r.hits; q = r.rest;
+    // a plain name taken as the RO that is also a PIU or a state: remembered, so the reader can ask which one
+    const k = norm(r.hits[0].n.replace(/^RO-/, '')), piu = /\bpius?\b/.test(q) ? null : V.piu.find(o => o.keys.includes(k)), st = V.state.find(o => o.keys.includes(k));
+    if (r.hits.length === 1 && (piu || st)) S.amb = { word: k, ro: r.hits[0], piu: piu || null, state: st || null } } }
   if (!S.f.state) { r = grab(q, V.state); if (r.hits.length) { S.f.state = r.hits; q = r.rest } }
   if (!S.f.piu) { r = grab(q, V.piu.filter(o => o.n.length >= 4)); if (r.hits.length) { S.f.piu = r.hits; q = r.rest } }
   if (S.subject === 'defects' || /defect/.test(q)) {
@@ -1615,7 +1621,7 @@ function parseQ(raw) {
     r = grab(q, V.asset); if (r.hits.length) { S.f.asset = r.hits; q = r.rest }
     r = grab(q, V.src); if (r.hits.length) { S.f.src = r.hits; q = r.rest }
   }
-  if ((m = [...q.matchAll(/\bnh[- ]?(\d+[a-z]?)\b/g)]).length) { S.f.nh = m.map(x => x[1].toUpperCase()); q = q.replace(/\bnh[- ]?(\d+[a-z]?)\b/g, ' ¤ ') }
+  if ((m = [...q.matchAll(/\bnh[- ]?(\d+[a-z]{0,2})\b/g)]).length) { S.f.nh = [...new Set(m.map(x => nhNorm(x[1])))]; S.nhTyped = m.map(x => x[1].toUpperCase()); q = q.replace(/\bnh[- ]?(\d+[a-z]{0,2})\b/g, ' ¤ ') }
   if ((m = q.match(/\b([a-z]{2}\/\d{5}\/\d{5}\/[a-z]{2}(?:\/[a-z]+)?)\b/))) S.f.upc = m[1].toUpperCase();
   // group by: the dimension named right after "which / by / per / each / top N / ...", else any remaining dimension word
   const dimRe = [['ro', /^(ro|ros|regional offices?|regions?|r\.o\.?)$/], ['piu', /^pius?$/], ['state', /^states?$/], ['district', /^districts?$/],
@@ -1679,7 +1685,7 @@ function askProjPass(S) {
     if (S.scope === 'om' && !scopeArr[i]) continue; if (S.scope === 'oth' && scopeArr[i]) continue;
     if (ro && !ro.has(PROJ.ro_name.c[i])) continue; if (st && !st.has(PROJ.state_name.c[i])) continue;
     if (piu && !piu.has(PROJ.piu_name.c[i])) continue; if (tn && !tn.has(PROJ.tenant_name.c[i])) continue;
-    if (nh && !PROJ.nhTok[PROJ.nh_number.c[i]].some(t => nh.has(t))) continue;
+    if (nh && !askNhTok()[PROJ.nh_number.c[i]].some(t => nh.has(t))) continue;
     if (f.upc && PROJ.upc[i] !== f.upc && PROJ.ucc[i] !== f.upc) continue;
     pm[i] = 1;
   }
@@ -1778,7 +1784,8 @@ function askSQL(S) {
   if (S.scope === 'om') W.push('p.is_om_scope'); else if (S.scope === 'oth') W.push('NOT p.is_om_scope');
   if (f.tenant) W.push(inl('p.tenant_name', f.tenant.map(o => o.n))); if (f.ro) W.push(inl('p.ro_name', f.ro.map(o => o.n)));
   if (f.state) W.push(inl('p.state_name', f.state.map(o => o.n))); if (f.piu) W.push(inl('p.piu_name', f.piu.map(o => o.n)));
-  if (f.nh) W.push('(' + f.nh.map(n => `p.nh_number LIKE ${q('%' + n + '%')}`).join(' OR ') + ')'); if (f.upc) W.push(`(p.upc = ${q(f.upc)} OR p.ucc = ${q(f.upc)})`);
+  // the exact NH in lists such as '44, 765D' or '00044' (never 144 or 44A)
+  if (f.nh) W.push('(' + f.nh.map(n => `(',' || REGEXP_REPLACE(REGEXP_REPLACE(UPPER(p.nh_number), '&|/| AND ', ','), '[^A-Z0-9,]', '') || ',') ~ ${q(',(NH)?0*' + n + ',')}`).join(' OR ') + ')'); if (f.upc) W.push(`(p.upc = ${q(f.upc)} OR p.ucc = ${q(f.upc)})`);
   const t = S.time, dl = d => q(diso(d));
   const gcol = { ro: 'p.ro_name', piu: 'p.piu_name', state: 'p.state_name', tenant: 'p.tenant_name', agency: 'p.agency_name', mode: 'p.implementation_mode', nh: 'p.nh_number', upc: 'p.upc', district: 'd.district_name', type: 'd.defect_type', src: 'd.source', asset: 'd.asset_name', month: null }[S.group];
   if (S.subject === 'defects') {
@@ -1888,6 +1895,8 @@ function askBuiltin(q, why, force) {
   const ms = Math.round(performance.now() - t0);
   const card = document.createElement('div'); card.className = 'ask-card';
   if (!A2) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">I couldn't work that one out, so no number is shown.</div><div class="ask-sub">Try naming what to count (defects, inspections, projects), a place (RO, state, PIU, district) and a period (a month, “last month”, “this year”).</div></div>`; $('#askOut').prepend(card); return }
+  const cl = !force && askBuiltinClarify(q, A2.S);
+  if (cl) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"></div>`; $('#askOut').prepend(card); cl.ms = ms; askClarify(card, q, cl); return }
   if (A2.off) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">That is not a question about the dashboard data, so no number is shown.</div><div class="ask-sub">Ask about defects, joint inspections or projects, for example “open defects in RO Patna” or “joint inspections in October by RO”.</div></div>`; $('#askOut').prepend(card); return }
   // words the built-in reader did not understand (a contractor name, an unusual condition): it must not
   // quietly drop them and show a number for a wider question, as happened with "agency named G R Infra…"
@@ -1928,7 +1937,7 @@ function askPageFor(S) {
 function askGoParsed(S, page) {
   setDefaultFilters(); F.scope = S.scope; syncScope();
   F.tenant.clear(); (S.f.tenant || []).forEach(o => F.tenant.add(o.i)); (S.f.ro || []).forEach(o => F.ro.add(o.i)); (S.f.state || []).forEach(o => F.state.add(o.i)); (S.f.piu || []).forEach(o => F.piu.add(o.i));
-  (S.f.nh || []).forEach(n => F.nh.add(n)); (S.f.type || []).forEach(o => F.type.add(o.i)); (S.f.src || []).forEach(o => F.src.add(o.i)); (S.f.asset || []).forEach(o => F.asset.add(o.i));
+  (S.f.nh || []).forEach(n => PROJ.nhAll.filter(t => nhNorm(t) === n).forEach(t => F.nh.add(t))); (S.f.type || []).forEach(o => F.type.add(o.i)); (S.f.src || []).forEach(o => F.src.add(o.i)); (S.f.asset || []).forEach(o => F.asset.add(o.i));
   if (S.f.status && S.measure !== 'pct') F.status = S.f.status; if (S.f.bk) F.bk.add(S.f.bk); if (S.f.crit) F.crit = true;
   const dated = S.time && (page === 'inspections' ? S.subject === 'inspections' : S.dateField === 'rd');
   if (dated) { F.d0 = S.time.d0; F.d1 = S.time.d1 }
@@ -2006,6 +2015,7 @@ function askLive(card) {
       else if (d.step === 'names') { if (d.hints.length) d.hints.forEach(h => add(h.word === 'contractor name' ? 'A contractor name is in the question — it will be matched loosely' : `“${esc(h.word)}” found in the data as ${esc(h.cols.map(c => ASK_COL[c] || c).join(' and '))}${h.cols.length > 1 && ASK_COL[h.use] ? ` → <b>using ${esc(ASK_COL[h.use].replace(/^an? /, 'the '))}</b>` : ''}`)); else add('No place or contractor names to look up') }
       else if (d.step === 'model') { add(`Asking ${esc(d.provider === 'gemini' ? 'Gemini' : d.provider)} <span class="al-dim">(${esc(d.model)}${d.tier === 'strong' ? ' · stronger model' + (d.why ? ': ' + esc(d.why) : '') : ''})</span> to write one query`, 'run'); sqlBox.hidden = false; cap.textContent = 'Being written by the AI'; raw = ''; shown = 0; pre.textContent = '' }
       else if (d.step === 'sql') { raw += d.text; type() }
+      else if (d.step === 'clarify') { sqlBox.hidden = true; add(d.by === 'program' ? 'Checked the names and NH numbers against the data: the question needs one detail from you' : d.saved ? 'Asked the same question before: the data cannot answer it as asked' : 'The AI found that the data cannot answer it as asked, and suggested close questions', 'warn') }
       else if (d.step === 'retry') add('↻ ' + esc(d.reason), 'warn');
       else if (d.step === 'check') add(d.ok ? 'Safety check passed: one read-only SELECT' : 'Rejected by the safety check: ' + esc(d.why || ''), d.ok ? 'on ok' : 'bad');
       else if (d.step === 'run') add(`Ran it on the data of ${esc(d.as_of)}: <b>${fmt(d.rows)}</b> row${d.rows === 1 ? '' : 's'}${d.truncated ? '+' : ''} · ${fmt(d.ms)} ms`, 'on ok');
@@ -2024,6 +2034,53 @@ async function askStream(q, live) {
   }
   return out || { ok: false, kind: 'unreachable', message: 'The Ask program stopped before answering.' };
 }
+/* ---------- "Did you mean": the question needs a detail, or the data cannot answer it as asked ---------- */
+// r = { message, options: [{ question, note }], by: 'program' | 'ai' | 'builtin', model, ms }
+function askClarify(card, q, r, how) {
+  const opts = r.options || [];
+  card.classList.add('ask-clar');
+  card.querySelector('.ask-a').innerHTML = `<div class="ask-head" style="font-size:19px">${esc(r.message || 'Which one do you mean?')}</div>
+    <div class="ask-opts">${opts.map((o, i) => `<button class="ask-opt" data-i="${i}"><span>${esc(o.question)}</span>${o.note ? `<em>${esc(o.note)}</em>` : ''}</button>`).join('')}</div>
+    <div class="ask-sub">No number is shown yet. Pick one, or type your own question.</div>
+    ${how ? `<details class="ask-how"><summary>How this was decided</summary><div class="ask-live">${how}</div></details>` : ''}
+    <div class="ask-act"><span class="ask-ms">${r.by === 'ai' ? `AI (${esc(r.model || '')})${r.saved ? ' · asked before, no new AI call' : ''}` : r.by === 'builtin' ? 'Built-in reader, checked against the data' : 'Checked against the data by the Ask program · no AI call'} · ${fmt(r.ms || 0)} ms</span></div>`;
+  card.querySelectorAll('.ask-opt').forEach(b => b.onclick = () => {
+    card.querySelectorAll('.ask-opt').forEach(x => x.classList.toggle('on', x === b));
+    $('#askQ').value = opts[+b.dataset.i].question; askRun();
+  });
+}
+// the same checks as the Ask program, for the built-in reader: an NH number with no project, a name that is both
+// an RO and a PIU (or a state)
+function askBuiltinClarify(q, S) {
+  if (!S) return null;
+  const plural = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const tn = S.f.tenant ? new Set(S.f.tenant.map(o => o.i)) : null;
+  const inScope = i => !(S.scope === 'om' && !PROJ.scopeCC[i]) && !(S.scope === 'oth' && PROJ.scopeCC[i]) && !(tn && !tn.has(PROJ.tenant_name.c[i]));
+  const projects = test => { const u = new Set(); for (let i = 0; i < PROJ.n; i++) if (inScope(i) && test(i)) u.add(PROJ.upc[i]); return u.size };
+  if (S.f.nh) {
+    const pool = new Map(), tok = askNhTok();
+    for (let i = 0; i < PROJ.n; i++) if (inScope(i)) for (const t of tok[PROJ.nh_number.c[i]]) { const m = pool.get(t) || new Set(); m.add(PROJ.upc[i]); pool.set(t, m) }
+    const ed = (a, b) => { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c.push(Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1]))); p = c } return p[b.length] };
+    const near1 = (n, c) => c.startsWith(n) || n.startsWith(c) ? 0 : 1;
+    for (const [k, n] of S.f.nh.entries()) {
+      if (pool.has(n)) continue;
+      const typed = (S.nhTyped && S.nhTyped[k]) || n;
+      const near = [...pool.keys()].sort((a, b) => ed(n, a) - ed(n, b) || near1(n, a) - near1(n, b) || pool.get(b).size - pool.get(a).size).slice(0, 3);
+      const re = new RegExp('\\bnh[- ]?' + reEsc(typed) + '\\b', 'i');
+      return { by: 'builtin', message: `NH ${typed} has no ${S.scope === 'om' ? 'O&M ' : ''}project in this data. The closest NH numbers that do:`,
+        options: near.map(c => ({ question: q.replace(re, 'NH ' + c), note: plural(pool.get(c).size, 'project') })) };
+    }
+  }
+  const a = S.amb;
+  if (a) {
+    const T = a.word.replace(/\b\w/g, c => c.toUpperCase()), re = new RegExp('(?:\\bthe\\s+)?\\b' + reEsc(a.word) + '\\b', 'i');
+    const forms = [['a Regional Office', 'RO ' + T, projects(i => PROJ.ro_name.c[i] === a.ro.i)],
+      a.piu && ['a PIU', T + ' PIU', projects(i => PROJ.piu_name.c[i] === a.piu.i)],
+      a.state && ['a state', T + ' state', projects(i => PROJ.state_name.c[i] === a.state.i)]].filter(f => f && f[2]);
+    if (forms.length > 1) return { by: 'builtin', message: `“${T}” is both ${forms.map(f => f[0]).join(' and ')}. Which one do you mean?`, options: forms.map(f => ({ question: q.replace(re, f[1]), note: plural(f[2], 'project') })) };
+  }
+  return null;
+}
 async function askAI(q) {
   const card = document.createElement('div'); card.className = 'ask-card';
   card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"></div>`;
@@ -2033,6 +2090,7 @@ async function askAI(q) {
   try { r = await askStream(q, live) }
   catch (e) { r = { ok: false, kind: 'unreachable', message: 'The Ask program did not respond.' } }
   const how = await live.finish();
+  if (r.kind === 'clarify') { askClarify(card, q, r, how); return }
   if (!r.ok) {
     if (['unreachable', 'no_key', 'ai_error', 'busy', 'error'].includes(r.kind)) { card.remove(); askBuiltin(q, r.kind === 'busy' ? 'AI is busy' : r.kind === 'no_key' ? 'no API key' : 'AI not available: ' + (r.message || '')); if (r.kind === 'unreachable') askProbe(); return }
     // the tables behind the AI cannot answer it (e.g. districts): use the built-in answer if it understands the question
@@ -2506,6 +2564,92 @@ function guideEnd() {
   g.classList.remove('on'); setTimeout(() => { if (!g.classList.contains('on')) g.hidden = true }, 260);
   $$('.g-pop,.g-glow').forEach(e => e.classList.remove('g-pop', 'g-glow'));
 }
+
+/* =====================================================================
+   Chat — "Ask about the data", available on every page.
+   The chat panel holds the same elements the Ask page had (#askMode, #askSug, #askOut, #askQ, #askGo), so the Ask
+   engine in ask.js (saved answers, patterns, AI, live steps, built-in reader, Show me, Guide me) runs unchanged.
+   This file only adds the chat around it:
+     - a launcher button at the bottom right of every page, opening / closing the panel
+     - the conversation reads top to bottom (newest at the bottom) and follows new answers as they grow
+     - Show me and Guide me fold the chat away so the dashboard can be seen; the launcher brings it back
+     - the Ask service is checked as soon as the data is loaded, so the first question already reaches the AI
+   ===================================================================== */
+const CHAT = { open: false, wide: false, started: false };
+try { CHAT.wide = localStorage.getItem('hp.chatWide') === '1' } catch (e) { }
+delete PAGES.ask;                        // there is no Ask page any more: the chat replaces it
+
+function chatEl() { return $('#chat') }
+function chatOpen(focus = true) {
+  const c = chatEl(); if (!c) return;
+  if (!CHAT.started) { CHAT.started = true; renderAsk() }          // suggestions, mode line, Ask service check
+  c.hidden = false; requestAnimationFrame(() => c.classList.add('on'));
+  CHAT.open = true; $('#chatFab').setAttribute('aria-expanded', 'true'); $('#chatFab').classList.add('open');
+  $('#chatFab .chat-dot').hidden = true;
+  chatScroll(true);
+  if (focus) setTimeout(() => $('#askQ').focus(), 60);
+}
+function chatClose() {
+  const c = chatEl(); if (!c || !CHAT.open) return;
+  c.classList.remove('on'); CHAT.open = false;
+  $('#chatFab').setAttribute('aria-expanded', 'false'); $('#chatFab').classList.remove('open');
+  setTimeout(() => { if (!CHAT.open) c.hidden = true }, 220);
+}
+function chatToggle() { CHAT.open ? chatClose() : chatOpen() }
+function chatWide(on) {
+  CHAT.wide = on; chatEl().classList.toggle('wide', on);
+  try { localStorage.setItem('hp.chatWide', on ? '1' : '0') } catch (e) { }
+}
+// keep the newest answer in sight while it is being written, unless the user has scrolled up to read:
+// CHAT.stick is true while the reader is at the bottom (set by their own scrolling, not by content growing)
+CHAT.stick = true;
+function chatScroll(force) {
+  const b = $('#chatBody'); if (!b) return;
+  if (force) CHAT.stick = true;
+  if (CHAT.stick && b.scrollHeight - b.scrollTop - b.clientHeight > 1) { CHAT.prog = true; b.scrollTop = b.scrollHeight }
+}
+
+(function chatInit() {
+  const c = chatEl(); if (!c) return;
+  chatWide(CHAT.wide);
+  const body = $('#chatBody');
+  // any scroll the reader makes (wheel, scrollbar, keys, touch) decides whether to keep following; our own do not
+  body.addEventListener('scroll', () => { if (CHAT.prog) { CHAT.prog = false; return } CHAT.stick = body.scrollHeight - body.scrollTop - body.clientHeight < 40 }, { passive: true });
+  $('#chatFab').onclick = chatToggle;
+  $('#chatClose').onclick = chatClose;
+  $('#chatWide').onclick = () => chatWide(!CHAT.wide);
+  $('#chatHelpBtn').onclick = () => { const h = $('#chatHelp'); h.hidden = !h.hidden };
+  $('#chatClear').onclick = () => { $('#askOut').innerHTML = ''; $('#chatHello').hidden = false; $('#askQ').focus() };
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape' && CHAT.open && $('#guide') && !$('#guide').hidden) return;      // Esc belongs to the guide then
+    if (e.key === 'Escape' && CHAT.open && !$('#fpanel').classList.contains('open') && !$('#drawer').classList.contains('open')) chatClose();
+  });
+  // new answers: newest at the bottom (askOut lists newest first; CSS shows it reversed), SQL folded to keep it short
+  new MutationObserver(muts => {
+    for (const m of muts) for (const n of m.addedNodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.classList && n.classList.contains('ask-card')) { $('#chatHello').hidden = true; chatScroll(true) }
+      if (n.matches && n.matches('details.ask-sql[open]')) n.open = false;
+      n.querySelectorAll && n.querySelectorAll('details.ask-sql[open]').forEach(d => d.open = false);
+    }
+    chatScroll(false);
+    if (!CHAT.open) $('#chatFab .chat-dot').hidden = false;          // an answer arrived while the chat was folded
+  }).observe($('#askOut'), { childList: true, subtree: true, characterData: true });
+  // the launcher appears once the dashboard data is loaded; the Ask service is checked straight away
+  const ready = setInterval(() => {
+    if (typeof PROJ === 'undefined' || !PROJ || typeof A === 'undefined' || !A) return;
+    clearInterval(ready);
+    $('#chatFab').hidden = false;
+    if (ASK.svc === undefined) askProbe();
+  }, 300);
+})();
+
+// Show me and Guide me move the dashboard: fold the chat away first (the conversation is kept)
+{ const _view = askGoView; askGoView = function () { chatClose(); return _view.apply(this, arguments) } }
+{ const _parsed = askGoParsed; askGoParsed = function () { chatClose(); return _parsed.apply(this, arguments) } }
+// Guide me starts by showing "What I did" on the answer in the chat, then folds the chat as it starts on the dashboard
+{ const _op = gOperate; gOperate = function () { chatClose(); return _op.apply(this, arguments) } }
+{ const _press = gPress; gPress = function (tok, el) { if (CHAT.open && !(el && el.closest && el.closest('#chat'))) chatClose(); return _press.apply(this, arguments) } }
 
 /* =====================================================================
    Projects: benchmark, defects-not-started, eligibility reasons, register

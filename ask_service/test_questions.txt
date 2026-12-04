@@ -1,0 +1,40 @@
+# Questions for test_questions.py — one per line; lines starting with # are skipped.
+# Add the questions your users really ask. Mix easy, hard and impossible ones.
+
+# --- counts and filters
+How many open defects are there in RO Patna?
+How many critical defects are open in Telangana?
+How many defects were raised last month?
+How many joint inspections were done in October 2026?
+
+# --- rankings and breakdowns
+Which PIU has the most past-due defects?
+Top 5 contractors with the most open defects
+Open defects by defect type in RO Jaipur
+Which RO has the lowest joint inspection coverage in October 2026?
+
+# --- time and percentages
+Average days to close a defect by RO
+What percentage of open defects in RO Bhopal are past due?
+How many defects were closed in each month of 2026?
+
+# --- projects and contractors
+Which projects in RO Hyderabad have not started reporting defects?
+How many projects does Dilip Buildcon have?
+
+# --- same pattern, different names (should not need the AI after the first)
+Open defects in Nellore PIU
+Open defects in Kamareddy PIU
+
+# --- other tenants
+How many open defects does NHIDCL have?
+
+# --- not answerable from this data (should say so and offer close questions, not guess)
+How many bridges are there on NH 44?
+What is the weather in Delhi today?
+Who is the chairman of NHAI?
+
+# --- needs one detail: the chat asks back ("did you mean"), with options from the data
+What are the open defects in Hyderabad?
+How many open defects are there on NH 999?
+Past due defects in Delhi

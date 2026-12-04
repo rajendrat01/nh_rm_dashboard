@@ -25,7 +25,7 @@ This guide explains how the project is built, why it is built that way, and how 
 
 Highway Pulse shows the state of NHAI road maintenance: defects raised on O&M projects, how many are open and past their due date, the ATR (Action Taken Report) stage of each open defect, joint inspections, and which projects are in the report. It is a web page that runs in the browser, built from a snapshot of the NHAI DataLake (Amazon Redshift).
 
-On top of the dashboard there is an **Ask** page: a user types a question in plain English ("How many past-due defects are there in RO Patna?"), an AI model writes one read-only SQL query, the program runs it on the same data, and the answer is shown with the query. **Show me** and **Guide me** then take the user to the same answer on the dashboard.
+On top of the dashboard there is an **Ask** chatbot (the **Ask about the data** button on every page): a user types a question in plain English ("How many past-due defects are there in RO Patna?"), an AI model writes one read-only SQL query, the program runs it on the same data, and the answer is shown with the query. **Show me** and **Guide me** then take the user to the same answer on the dashboard.
 
 All numbers come from the data, never from the AI. The AI only writes the query.
 
@@ -46,6 +46,8 @@ The work was done in this order. Each step builds on the one before.
 | 9. Live steps | The answer card shows each real step as it happens, including the SQL as the AI writes it | `/api/ask_stream` in `ask_server.py`, `ask.js` |
 | 10. Question patterns | The same question with another place name reuses the saved query without the AI | `pattern_of()` / `from_pattern()` in `ask_server.py` |
 | 11. Public repository | Internal names moved to a private configuration file; plain documentation | `config/`, `README.md`, this guide |
+| 12. Chatbot | The Ask page became a chat panel on every page, using the same engine; a batch tester reports which questions are answered | `build/app/chat.js`, `ask_service/test_questions.py` |
+| 13. Did you mean | When a question needs one more detail or the data cannot answer it as asked, the chat asks back with clickable questions taken from the data, instead of answering a different question. NH numbers match exactly (NH 44 is not NH 144). | `clarify()` in `ask_server.py`, `ask_service/clarify_note.md`, `askClarify()` in `ask.js` |
 
 ## 3. How data flows through the system
 
@@ -178,6 +180,7 @@ The export writes the report rules as columns, so the dashboard can switch them 
 | `build/build_app_js.py` | Rewrites only `app.js` and `app.css` (after page-code changes; no data rebuild) |
 | `ask_service/ask_server.py` | The Ask program (section 11) |
 | `ask_service/check_ask.py` | 21 questions; each answer compared with a reference query |
+| `ask_service/test_questions.py` | batch test: any list of questions → which were answered, how, first values, SQL (CSV report) |
 
 ## 8. The dashboard (JavaScript)
 
@@ -193,8 +196,9 @@ No framework: one page (`index.html`), one script (`app.js`, joined from the fil
 | `regional.js` | Regional tables: RO → PIU → project, joint-inspection summary |
 | `defects.js` | Defect details table, photos, CSV export |
 | `inspections.js` | Joint inspections page |
-| `ask.js` | Ask page: built-in question reader; calls to the Ask program (live steps); answer cards; Show me |
+| `ask.js` | Ask engine: built-in question reader; calls to the Ask program (live steps); answer cards; Show me |
 | `guide.js` | Guide me: the drone guide, spotlight, operating the real Filters panel, road fly-along, photos, voice |
+| `chat.js` | the chat around the Ask engine: launcher button on every page, panel, conversation order and scrolling, folding away for Show me / Guide me |
 | `projects.js` | Projects page; at the end, the start-up sequence (`boot`) that loads data and draws the first page |
 
 How a figure is produced: the user changes a filter → `refresh()` → `computeMasks()` marks every project and defect that passes → `aggregate()` adds them up → the visible page redraws. Everything happens in the browser, so the dashboard needs no server.
@@ -242,12 +246,15 @@ Each resource is gzip-compressed: `.bin` for http, `.js` (base64) for opening fr
 | `POST /api/feedback` | 👍 / 👎 |
 
 **What happens to a question:**
+0. **Does it fit the data?** Checked by the program, no AI: an NH number with no project in the scope → "did you mean" the closest NH numbers that exist (with project counts); a name that is both an RO and a PIU (Hyderabad, Patna, …) or an RO and a state (Delhi), when the question does not say which → both, with project counts. A saved answer someone marked 👍 for exactly this question still wins.
 1. **Saved answer?** Same wording; same meaning (the page's reader turns the question into a fixed form); or the same pattern with another RO / PIU / state / defect type / asset / source name → the saved query runs again (with the new name). No AI call.
-2. **New question → AI provider.** Sent: the question, `table_note.md` (tables, columns, rules, examples), `view_note.md` (how to suggest the dashboard view), the snapshot date, hints (which column a word was found in). **Never sent:** data rows, results, photos, contractor lists, keys.
+2. **New question → AI provider.** Sent: the question, `table_note.md` (tables, columns, rules, examples), `view_note.md` (how to suggest the dashboard view), `clarify_note.md` (exact NH matching; what the data does not hold, and to offer 2–3 close questions instead of answering a different one), the snapshot date, hints (which column a word was found in). **Never sent:** data rows, results, photos, contractor lists, keys.
 3. **Model.** Simple questions → fast model (Gemini Flash-Lite); percentages, comparisons, negation, several conditions or ambiguous names → stronger model (Gemini Flash). If the first fails, is slow (40 s) or busy, the other is tried once.
 4. **Check.** One statement, SELECT only, no system tables / file readers / settings; row limit and 20 s time limit added. The DuckDB database cannot read files or the network after start.
 5. **Run** on the in-memory tables created by `rules.sql`: `projects`, `defects`, `inspections`, `upc_projects` (NHAI O&M default) and `all_…` versions (every tenant), `snapshot`.
-6. **Show** the table, the query, CSV export, Show me / Guide me; save the answer for next time.
+6. **Show** the table, the query, CSV export, Show me / Guide me; save the answer for next time. A "did you mean" reply shows the options as buttons; clicking one asks that question.
+
+`view_note.md` and `clarify_note.md` are kept apart from `table_note.md` on purpose: editing `table_note.md` makes every unverified saved answer go back to the AI. Saved queries that matched NH numbers with `LIKE` are not reused (they counted NH 144 as NH 44).
 
 **AI provider APIs** (REST, key from `api/` or environment variable; the provider is recognised from the key):
 
@@ -259,7 +266,7 @@ Each resource is gzip-compressed: `.bin` for http, `.js` (base64) for opening fr
 
 Models are picked automatically from the key's model list (newest stable Flash-Lite and Flash), or fixed in `ask_service/config.json`.
 
-**Teaching the AI:** edit `table_note.md` (rules and examples) or `view_note.md`, restart, run `run_checks.bat`. Every line must say `ok`.
+**Teaching the AI:** edit `table_note.md` (rules and examples), `view_note.md` or `clarify_note.md`, restart, run `run_checks.bat`. Every line must say `ok`.
 
 ## 12. Libraries and tools
 

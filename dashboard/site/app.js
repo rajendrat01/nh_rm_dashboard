@@ -1513,7 +1513,8 @@ registerPage('inspections', renderInspections);
    Later: the same page can send the question to the AI/SQL service; the
    SQL shown here is written against the planned rm_report views.
    ===================================================================== */
-const ASK = { vocab: null, hist: [], svc: undefined };
+const ASK = { vocab: null, hist: [], svc: undefined, conv: [] };   // conv: the last questions of this chat, as answered
+const askRemember = q => { if (q) { ASK.conv.push(q); ASK.conv = ASK.conv.slice(-3) } };
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const MON3 = MONTHS.map(m => m.slice(0, 3));
 const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1644,6 +1645,7 @@ function parseQ(raw) {
   if (!S.f.tenant && !/\b(all tenants|every tenant|all agencies)\b/.test(q) && S.group !== 'tenant') { const nh = V.tenant.find(t => t.n === 'NHAI'); if (nh) { S.f.tenant = [nh]; S.notes.push('NHAI only (default, as on the dashboard) — say “MoRTH”, “NHIDCL” or “all tenants” to change') } }
   // time + which date it refers to
   S.time = parseTime(q);
+  if (/\b(this|last|past|previous|current)\s+week\b|\bweekly\b|\bcompar\w*|\bvs\.?\b|\bversus\b|\bquarter\b|\bfortnight\b|\bweek on week\b|\bmonth on month\b/.test(q) && !/\b(?:last|past|previous)\s+\d+\s+weeks?\b/.test(q)) S.unsure = true;
   S.dateField = S.subject === 'inspections' ? 'cd' : (/\b(closed|resolved|rectified|fixed|attended)\b/.test(q) && S.f.status === 'closed') ? 'cd' : /\b(due|due date)\b/.test(q) && !/past due|overdue/.test(q) ? 'dd' : 'rd';
   if (S.subject === 'inspections' && !S.time && !S.allTime && (S.measure === 'pct' || S.neg)) { const T = new Date(Date.UTC(2020, 0, 1) + TODAY * 864e5), d = new Date(Date.UTC(T.getUTCFullYear(), T.getUTCMonth() - 1, 1)); S.time = monthRange(d.getUTCFullYear(), d.getUTCMonth()); S.notes.push('No month given, so I used the last complete month') }
   if (S.subject === 'inspections' && /pending|scheduled|due|planned/.test(q) && !S.neg) S.insPending = true;
@@ -1895,6 +1897,7 @@ function askBuiltin(q, why, force) {
   const ms = Math.round(performance.now() - t0);
   const card = document.createElement('div'); card.className = 'ask-card';
   if (!A2) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">I couldn't work that one out, so no number is shown.</div><div class="ask-sub">Try naming what to count (defects, inspections, projects), a place (RO, state, PIU, district) and a period (a month, “last month”, “this year”).</div></div>`; $('#askOut').prepend(card); return }
+  if (A2.S && A2.S.unsure) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">I can't answer that one without the AI, so no number is shown.</div><div class="ask-sub">${why ? esc(why) + '. ' : ''}The built-in reader does not handle weeks or comparisons between periods. ${ASK.svc && ASK.svc.ai ? 'Ask again in a moment for an AI answer.' : 'Start the Ask program (start_ask.bat) for AI answers.'}</div></div>`; $('#askOut').prepend(card); return }
   const cl = !force && askBuiltinClarify(q, A2.S);
   if (cl) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"></div>`; $('#askOut').prepend(card); cl.ms = ms; askClarify(card, q, cl); return }
   if (A2.off) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">That is not a question about the dashboard data, so no number is shown.</div><div class="ask-sub">Ask about defects, joint inspections or projects, for example “open defects in RO Patna” or “joint inspections in October by RO”.</div></div>`; $('#askOut').prepend(card); return }
@@ -2015,6 +2018,8 @@ function askLive(card) {
       else if (d.step === 'names') { if (d.hints.length) d.hints.forEach(h => add(h.word === 'contractor name' ? 'A contractor name is in the question — it will be matched loosely' : `“${esc(h.word)}” found in the data as ${esc(h.cols.map(c => ASK_COL[c] || c).join(' and '))}${h.cols.length > 1 && ASK_COL[h.use] ? ` → <b>using ${esc(ASK_COL[h.use].replace(/^an? /, 'the '))}</b>` : ''}`)); else add('No place or contractor names to look up') }
       else if (d.step === 'model') { add(`Asking ${esc(d.provider === 'gemini' ? 'Gemini' : d.provider)} <span class="al-dim">(${esc(d.model)}${d.tier === 'strong' ? ' · stronger model' + (d.why ? ': ' + esc(d.why) : '') : ''})</span> to write one query`, 'run'); sqlBox.hidden = false; cap.textContent = 'Being written by the AI'; raw = ''; shown = 0; pre.textContent = '' }
       else if (d.step === 'sql') { raw += d.text; type() }
+      else if (d.step === 'followup') add(`A follow-up: read with your earlier question as <b>“${esc(d.read_as)}”</b>`, 'on ok');
+      else if (d.step === 'typo') add('Not in the data as typed: ' + d.fixes.map(f => `“${esc(f.typed)}” read as <b>${esc(f.name)}</b>`).join(', '), 'warn');
       else if (d.step === 'clarify') { sqlBox.hidden = true; add(d.by === 'program' ? 'Checked the names and NH numbers against the data: the question needs one detail from you' : d.saved ? 'Asked the same question before: the data cannot answer it as asked' : 'The AI found that the data cannot answer it as asked, and suggested close questions', 'warn') }
       else if (d.step === 'retry') add('↻ ' + esc(d.reason), 'warn');
       else if (d.step === 'check') add(d.ok ? 'Safety check passed: one read-only SELECT' : 'Rejected by the safety check: ' + esc(d.why || ''), d.ok ? 'on ok' : 'bad');
@@ -2023,7 +2028,7 @@ function askLive(card) {
   }
 }
 async function askStream(q, live) {
-  const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, fp: askFingerprint(q) }), signal: AbortSignal.timeout(150000) };
+  const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, fp: askFingerprint(q), history: ASK.conv }), signal: AbortSignal.timeout(150000) };
   const res = await fetch(ASK_API + '/ask_stream', opts);
   if (res.status === 404 || !res.body) return await (await fetch(ASK_API + '/ask', opts)).json();   // an older Ask program
   const rd = res.body.getReader(), dec = new TextDecoder(); let buf = '', out = null;
@@ -2046,7 +2051,9 @@ function askClarify(card, q, r, how) {
     <div class="ask-act"><span class="ask-ms">${r.by === 'ai' ? `AI (${esc(r.model || '')})${r.saved ? ' · asked before, no new AI call' : ''}` : r.by === 'builtin' ? 'Built-in reader, checked against the data' : 'Checked against the data by the Ask program · no AI call'} · ${fmt(r.ms || 0)} ms</span></div>`;
   card.querySelectorAll('.ask-opt').forEach(b => b.onclick = () => {
     card.querySelectorAll('.ask-opt').forEach(x => x.classList.toggle('on', x === b));
-    $('#askQ').value = opts[+b.dataset.i].question; askRun();
+    const o = opts[+b.dataset.i];
+    if (o.builtin) { askBuiltin(o.question, 'district figures from the dashboard map', true); return }
+    $('#askQ').value = o.question; askRun();
   });
 }
 // the same checks as the Ask program, for the built-in reader: an NH number with no project, a name that is both
@@ -2090,7 +2097,12 @@ async function askAI(q) {
   try { r = await askStream(q, live) }
   catch (e) { r = { ok: false, kind: 'unreachable', message: 'The Ask program did not respond.' } }
   const how = await live.finish();
-  if (r.kind === 'clarify') { askClarify(card, q, r, how); return }
+  if (r.kind === 'clarify') {
+    // districts: the AI's tables have none, but the dashboard has them (from the map) - offer that answer when the
+    // built-in reader understands the whole question
+    if (r.district) { try { const a = askAnswer(q); if (a && !a.off && !(a.S.leftover || []).length && !a.S.unsure) r.options = [{ question: q, note: 'from the dashboard map', builtin: true }, ...(r.options || [])] } catch (e) { } }
+    askClarify(card, q, r, how); return;
+  }
   if (!r.ok) {
     if (['unreachable', 'no_key', 'ai_error', 'busy', 'error'].includes(r.kind)) { card.remove(); askBuiltin(q, r.kind === 'busy' ? 'AI is busy' : r.kind === 'no_key' ? 'no API key' : 'AI not available: ' + (r.message || '')); if (r.kind === 'unreachable') askProbe(); return }
     // the tables behind the AI cannot answer it (e.g. districts): use the built-in answer if it understands the question
@@ -2103,7 +2115,7 @@ async function askAI(q) {
   let head = '';
   if (!R.length) head = `<div class="ask-head">No rows match.</div><div class="ask-sub">${esc(r.title)}</div>`;
   else if (one) head = `<div class="ask-head"><b>${esc(askCell(R[0][0]))}</b></div><div class="ask-sub">${esc(r.title || C[0])}</div>`;
-  else if (R.length === 1 && C.length <= 6) head = `<div class="ask-head" style="font-size:19px">${esc(r.title)}</div><div class="ask-kv">${C.map((c, j) => `<div><span>${esc(c)}</span><b>${esc(askCell(R[0][j]))}</b></div>`).join('')}</div>`;
+  else if (R.length === 1 && C.length <= 6) head = `<div class="ask-head" style="font-size:19px">${esc(r.title)}</div><div class="ask-kv">${C.map((c, j) => { const v = R[0][j], ch = /change/i.test(c) && typeof v === 'number'; return `<div><span>${esc(c)}</span><b${ch ? ` class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}"` : ''}>${ch ? (v > 0 ? '▲ ' : v < 0 ? '▼ ' : '') : ''}${esc(askCell(v))}${ch ? '%' : ''}</b></div>` }).join('')}</div>`;
   else head = `<div class="ask-head" style="font-size:20px">${esc(r.title || 'Result')}</div><div class="ask-sub">${fmt(R.length)}${r.truncated ? '+' : ''} rows${r.truncated ? ' shown; export for all' : ''}</div>`;
   // chart: first text column vs first numeric column
   let chart = ''; const nj = C.findIndex((_, j) => j > 0 && isNum(j));
@@ -2118,7 +2130,8 @@ async function askAI(q) {
   if (!goV) { try { const S = parseQ(q); if (S.hasTopic && !S.leftover.length) goS = S } catch (e) { } }
   const goPage = goV ? goV.page : goS ? askPageFor(goS) : null, goDesc = goV ? askViewDesc(goV) : '';
   const nm = s => String(s).replace(/^RO-/, 'RO ');
-  const notes = [r.pattern ? `Same question as “${r.matched}”, only the ${(r.changed || []).map(c => `${c.label} changed: ${nm(c.from)} → ${nm(c.to)}`).join(', ')} — answered with its checked query, without the AI`
+  if (r.ok) askRemember(r.read_as || q);
+  const notes = [r.read_as ? `Read as: “${r.read_as}”` + (r.fixes && r.fixes.length ? ` (${r.fixes.map(f => `“${f.typed}” is not in the data; read as ${f.name}`).join(', ')})` : ' (with your earlier question)') : '', r.pattern ? `Same question as “${r.matched}”, only the ${(r.changed || []).map(c => `${c.label} changed: ${nm(c.from)} → ${nm(c.to)}`).join(', ')} — answered with its checked query, without the AI`
     : r.matched ? `Same meaning as a saved question: “${r.matched}”` : '', r.assumptions, ...(r.hints || []),
     goV && goV.unmatched && goV.unmatched.length ? 'Not found among the dashboard filters: ' + goV.unmatched.join(', ') : ''].filter(Boolean);
   card.querySelector('.ask-a').innerHTML = `${head}
@@ -2131,7 +2144,9 @@ async function askAI(q) {
     <div class="ask-act">${goV ? '<button class="btn g-btn" data-guide title="An animated walk to the answer on the dashboard">▶ Guide me</button>' : ''}${goPage ? `<button class="btn${goV ? '' : ' pri'}" data-view>${esc(ASK_PAGE_BTN[goPage])} →</button>` : ''}<a class="btn${goPage ? '' : ' pri'}" href="${ASK_API}/export?id=${encodeURIComponent(r.id)}" download>Export CSV</a>
       <span class="ask-fb">Was this right? <button class="ib" data-fb="1" title="Correct">👍</button><button class="ib" data-fb="0" title="Wrong">👎</button></span>
       <span class="ask-ms">${r.pattern ? `Saved question pattern, new name filled in · no AI call · ${fmt(r.ms)} ms` : r.saved ? `Saved answer${r.verified ? ' · verified' : ''} · query run again on the current data · ${fmt(r.ms)} ms` : `AI wrote the query (${esc(r.model)}${r.tier === 'strong' ? ' · stronger model' + (r.why ? ': ' + esc(r.why) : '') : ''}) · checked: single SELECT, row limit · ${fmt(r.ms)} ms · saved for next time`}</span></div>
+    ${(r.also || []).length ? `<div class="ask-opts ask-also">${r.also.map((o, i) => `<button class="ask-opt" data-also="${i}"><span>${esc(o.question)}</span>${o.note ? `<em>${esc(o.note)}</em>` : ''}</button>`).join('')}</div>` : ''}
     <div class="ask-fbx" hidden><input placeholder="What was wrong? (optional)" maxlength="300"><button class="btn">Send</button></div>`;
+  card.querySelectorAll('[data-also]').forEach(b => b.onclick = () => { $('#askQ').value = r.also[+b.dataset.also].question; askRun() });
   card.querySelector('[data-copy]').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(r.sql); toast('SQL copied') };
   const gv = card.querySelector('[data-view]'); if (gv) gv.onclick = () => goV ? askGoView(goV) : askGoParsed(goS, goPage);
   const gd = card.querySelector('[data-guide]'); if (gd) gd.onclick = () => guideRun(goV, r, card);
@@ -2141,11 +2156,22 @@ async function askAI(q) {
   fb.querySelector('[data-fb="0"]').onclick = () => { fbx.hidden = false; fbx.querySelector('input').focus() };
   fbx.querySelector('button').onclick = () => { send(false, fbx.querySelector('input').value); fbx.hidden = true; fb.textContent = 'Thanks, marked for review.' };
 }
+// greetings and thanks: answered here, no AI call
+const ASK_HELLO = /^\s*(hi+|hello+|hey+|namaste|namaskar|good (morning|afternoon|evening)|thanks?|thank you|thank u|thx|ok+|okay|bye|great|nice|cool)\b[\s!.,]*(there|ji|sir|madam|a lot|so much)?[\s!.,]*$/i;
+function askHello(q) {
+  const card = document.createElement('div'); card.className = 'ask-card';
+  card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"></div>`;
+  $('#askOut').prepend(card);
+  const thanks = /thank|thx|great|nice|cool|bye|ok/i.test(q);
+  askClarify(card, q, { by: 'page', message: thanks ? 'You are welcome. Ask another question any time.' : 'Hello. I answer questions about defects, joint inspections and projects in this data. For example:',
+    options: (thanks ? [] : ASK_SUGGEST.slice(0, 4).map(x => ({ question: x, note: '' }))) });
+  card.querySelector('.ask-sub').textContent = thanks ? '' : 'Pick one, or type your own question.';
+  card.querySelector('.ask-ms').textContent = 'Answered by the page · no AI call';
+}
 function askRun() {
   const q = $('#askQ').value.trim(); if (!q) return;
-  // not about the data at all: answer here, no AI call
-  let off = false; try { off = !!askAnswer(q).off } catch (e) { }
-  if (off || !ASK.svc) askBuiltin(q, ''); else askAI(q);
+  if (ASK_HELLO.test(q)) { askHello(q); $('#askQ').select(); return }
+  if (!ASK.svc) askBuiltin(q, ''); else askAI(q);
   $('#askQ').select();
 }
 $('#askGo').onclick = askRun;
@@ -2619,7 +2645,7 @@ function chatScroll(force) {
   $('#chatClose').onclick = chatClose;
   $('#chatWide').onclick = () => chatWide(!CHAT.wide);
   $('#chatHelpBtn').onclick = () => { const h = $('#chatHelp'); h.hidden = !h.hidden };
-  $('#chatClear').onclick = () => { $('#askOut').innerHTML = ''; $('#chatHello').hidden = false; $('#askQ').focus() };
+  $('#chatClear').onclick = () => { $('#askOut').innerHTML = ''; ASK.conv = []; $('#chatHello').hidden = false; $('#askQ').focus() };
   addEventListener('keydown', e => {
     if (e.key === 'Escape' && CHAT.open && $('#guide') && !$('#guide').hidden) return;      // Esc belongs to the guide then
     if (e.key === 'Escape' && CHAT.open && !$('#fpanel').classList.contains('open') && !$('#drawer').classList.contains('open')) chatClose();

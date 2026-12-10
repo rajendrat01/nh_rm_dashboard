@@ -3,8 +3,11 @@
 Usage:
   python test_questions.py [questions.txt] [--fresh]
 
-  questions.txt  one question per line; empty lines and lines starting with # are skipped
+  questions.txt  one question per line; empty lines and lines starting with # are skipped.
+                 A line starting with + is a follow-up: it is asked with the questions before it, as in the chat.
                  (default: test_questions.txt next to this file)
+  --pause=N      wait N seconds after each question that went to the AI (free AI keys allow only a few
+                 questions a minute; without a pause a long list runs into "quota exceeded")
   --fresh        start with an empty question bank, so every question is answered now (by the AI, or by a
                  pattern made during this run) — tests the AI itself. Without it, saved answers are used
                  first, as in normal use.
@@ -21,6 +24,7 @@ import ask_server as A
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 FRESH = '--fresh' in sys.argv
+PAUSE = float(next((a.split('=', 1)[1] for a in sys.argv if a.startswith('--pause=')), 0) or 0)
 qfile = args[0] if args else os.path.join(HERE, 'test_questions.txt')
 questions = [l.strip() for l in open(qfile, encoding='utf-8') if l.strip() and not l.strip().startswith('#')]
 if not questions:
@@ -40,13 +44,20 @@ A.CFG['questions_per_minute'] = 100000
 
 rows_out, counts = [], {'answered': 0, 'no rows': 0, 'clarified': 0, 'not answered': 0}
 print(f'\nTesting {len(questions)} questions' + (' (fresh: empty question bank)' if FRESH else ' (saved answers used first)') + '\n')
+conv = []
 for n, q in enumerate(questions, 1):
     t0 = time.time()
+    follow = q.startswith('+')
+    q = q.lstrip('+ ').strip()
+    if not follow:
+        conv = []
     try:
-        r = asker.ask(q, 'test')
+        r = asker.ask(q, 'test', None, None, conv[-3:] if follow else None)
     except Exception as e:
         r = {'ok': False, 'kind': 'error', 'message': repr(e)[:200]}
     secs = round(time.time() - t0, 1)
+    if PAUSE and secs > 0.3:
+        time.sleep(PAUSE)
     if r.get('ok'):
         how = 'pattern (' + ', '.join(f"{c['label']}: {c['from']} -> {c['to']}" for c in r.get('changed', [])) + ')' if r.get('pattern') \
             else 'saved answer' if r.get('saved') else 'AI: ' + str(r.get('model', ''))
@@ -60,7 +71,11 @@ for n, q in enumerate(questions, 1):
     else:
         how, result, first, view = r.get('kind', ''), 'not answered', str(r.get('message', ''))[:200], ''
     counts[result] += 1
-    rows_out.append({'no': n, 'question': q, 'result': result, 'how': how, 'rows': len(r.get('rows') or []),
+    if r.get('ok'):
+        conv.append(r.get('read_as') or q)
+    if r.get('read_as'):
+        how = f'read as "{r["read_as"]}" | ' + how
+    rows_out.append({'no': n, 'question': ('+ ' if follow else '') + q, 'read_as': r.get('read_as', ''), 'result': result, 'how': how, 'rows': len(r.get('rows') or []),
                      'first_row_or_reason': first, 'dashboard_view': view, 'seconds': secs, 'sql': r.get('sql', '') or ''})
     mark = {'answered': 'ok  ', 'no rows': 'none', 'clarified': 'ask?', 'not answered': 'FAIL'}[result]
     print(f'{n:3}. {mark} {q}\n       {how} | {len(r.get("rows") or [])} rows | {secs}s | {first[:110]}')

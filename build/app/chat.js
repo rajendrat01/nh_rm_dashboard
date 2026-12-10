@@ -52,7 +52,7 @@ function chatScroll(force) {
   $('#chatClose').onclick = chatClose;
   $('#chatWide').onclick = () => chatWide(!CHAT.wide);
   $('#chatHelpBtn').onclick = () => { const h = $('#chatHelp'); h.hidden = !h.hidden };
-  $('#chatClear').onclick = () => { $('#askOut').innerHTML = ''; $('#chatHello').hidden = false; $('#askQ').focus() };
+  $('#chatClear').onclick = () => { $('#askOut').innerHTML = ''; ASK.conv = []; $('#chatHello').hidden = false; $('#askQ').focus() };
   addEventListener('keydown', e => {
     if (e.key === 'Escape' && CHAT.open && $('#guide') && !$('#guide').hidden) return;      // Esc belongs to the guide then
     if (e.key === 'Escape' && CHAT.open && !$('#fpanel').classList.contains('open') && !$('#drawer').classList.contains('open')) chatClose();

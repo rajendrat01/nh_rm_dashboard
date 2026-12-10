@@ -380,6 +380,22 @@ _TOPIC = re.compile(r'defect|issue|pothole|crack|complaint|repair|inspect|\bjis?
                     r'|\batr\b|stretch|backlog|overdue|past.due|delayed|pending|outstanding|unresolved|critical|rectif|closed|raised|\bopen\b'
                     r'|contractor|agency|concessionaire|corridor|asset|bridge|culvert|pavement|drain|status|coverage|\bdue\b', re.I)
 
+# a follow-up that only makes sense with the question before it ("and in Jaipur?", "how many of them are open?")
+FOLLOWUP = re.compile(r"^\s*(and|but|also|what about|how about|then|now|same|only|just|of (them|these|those)|in|for|by|with|out of)\b"
+                      r"|\b(them|these|those|same|above|previous|earlier|instead|that one|of it|of that)\b", re.I)
+DISTRICT = re.compile(r'\bdistricts?\b|\bdistrict[- ]?wise\b', re.I)
+# ordinary words that must never be "corrected" into a place or defect name
+_COMMON_WORDS = set('''about above accident accidents across after again against agency all also among answer anything asked
+average because before being below between bridge bridges brothers budget budgets chairman change changed check closed collection
+compare compared comparison contractor contractors count current daily delete delayed details different doing during each
+earlier every fixed former given going happened happening highest highway highways ignore increase increased decrease decreased
+inspected inspection inspections kitne latest least list lowest maintenance major maximum minimum month monthly months
+national number officer officers others overall overdue pending people percent percentage performing period plaza please
+previous problem problems projects quarter rather really recent remaining report reported reports roads rules section shown
+since stretch stretches summary table thank thanks there these those today total toward under until weather where which
+while within without worst would yesterday weekly between versus status statuses currently performance managed managing
+system systems please hello namaste dhanyavad'''.split())
+
 # questions that name other tenants or all projects use the all_* tables (table_note.md)
 _WIDE_SCOPE = re.compile(r'\b(all tenants|every tenant|morth|nhidcl|non[- ]?o&?m|all projects|other maintenance)\b', re.I)
 
@@ -517,6 +533,14 @@ class Data:
                 self.nh_any[t] += 1
                 if om:
                     self.nh_scope[t] += 1
+        # stored defect types with their counts: "pothole" is matched to the exact type, and types that only contain
+        # the word ("Pothole or issues on deck") are offered as an extra, never added silently
+        self.type_counts = {str(t).strip(): n for t, n in self.con.execute(
+            'SELECT trim(defect_type), COUNT(*) FROM defects WHERE defect_type IS NOT NULL GROUP BY 1').fetchall() if str(t).strip()}
+        # names a misspelt word may be meant as (RO, PIU, state, defect type), and the words of contractor names
+        self.names = {w: c for w, c in self.vocab.items() if c & {'ro_name', 'piu_name', 'state_name', 'defect_type'}}
+        self.agency_words = {w for (a,) in self.con.execute('SELECT DISTINCT agency_name FROM all_projects WHERE agency_name IS NOT NULL').fetchall()
+                             for w in re.findall(r'[a-z]{4,}', str(a).lower())}
 
     def hints(self, question):
         q = ' ' + re.sub(r'\s+', ' ', question.lower()) + ' '
@@ -600,10 +624,10 @@ def time_scope(question):
 
 
 def rules_version():
-    """Changes whenever table_note.md or rules.sql is edited."""
+    """Changes whenever table_note.md, rules.sql or clarify_note.md is edited."""
     import hashlib
     h = hashlib.sha1()
-    for f in ('table_note.md', 'rules.sql'):
+    for f in ('table_note.md', 'rules.sql', 'clarify_note.md'):
         h.update(open(os.path.join(HERE, f), 'rb').read())
     return h.hexdigest()[:10]
 
@@ -758,6 +782,7 @@ class Asker:
         cn = os.path.join(HERE, 'clarify_note.md')
         if os.path.exists(cn):
             self.note += '\n\n' + open(cn, encoding='utf-8').read()
+        self.common = set(re.findall(r'[a-z]{3,}', self.note.lower())) | _COMMON_WORDS
         self.results = collections.OrderedDict()      # id -> (sql, title, saved key) for export / feedback
         self.saved = Saved()
         self.sem = threading.Semaphore(4)
@@ -887,7 +912,112 @@ class Asker:
             return False
         q.append(now); return True
 
-    def ask(self, question, ip='-', fp=None, emit=None):
+    def followup(self, question, history):
+        """The follow-up written out in full with the earlier questions of this chat (one short call to the fast model)."""
+        system = ('You rewrite a follow-up question from a chat about NHAI road-maintenance data (defects, joint inspections, '
+                  'projects) into ONE complete question that can be understood on its own, using the earlier questions. Keep '
+                  'the subject, names, places, periods and conditions of the earlier question unless the follow-up changes them. '
+                  '"How many of them are open" after "total defects in RO Jaipur" becomes "How many open defects are there in RO Jaipur?". '
+                  'If the follow-up is already complete, return it unchanged. Reply with JSON only: {"question": "<the complete question>"}')
+        user = 'Earlier questions, oldest first:\n' + '\n'.join('- ' + h for h in history) + '\nFollow-up: ' + question
+        j = parse_reply(self.model.chat(system, [('user', user)], self.model.fast))
+        q = re.sub(r'\s+', ' ', str(j.get('question') or '')).strip()
+        return q if 5 <= len(q) <= 400 else None
+
+    def typos(self, question):
+        """Words that are not in the data but are one slip away from a name that is (hydrabad -> Hyderabad).
+        One close name: corrected, and the answer says so. Several: asked back. Returns (question, fixes, reply or None)."""
+        import difflib
+        names, fixes = self.data.names, []
+        singles = [n for n in names if ' ' not in n and len(n) >= 4]
+        for m in re.finditer(r'[A-Za-z]{5,}', question):
+            w = m.group(0).lower(); forms = {w, re.sub(r's$', '', w), re.sub(r'es$', '', w)}   # potholes -> pothole
+            if forms & (set(names) | self.common | self.data.agency_words):
+                continue
+            sc = sorted(((difflib.SequenceMatcher(None, w, n).ratio(), n) for n in singles if abs(len(n) - len(w)) <= 2), reverse=True)
+            if not sc or sc[0][0] < 0.8:
+                continue
+            close = [n for r, n in sc if r >= sc[0][0] - 0.04][:3]
+            rx = re.compile(r'(?<![A-Za-z])' + re.escape(m.group(0)) + r'(?![A-Za-z])')
+            if len(close) > 1 or sc[0][0] < 0.86:          # several, or not close enough to correct without asking
+                return question, [], {'ok': False, 'kind': 'clarify', 'by': 'program', 'message': f'“{m.group(0)}” is not a name in the data. Did you mean:',
+                                      'options': [{'question': rx.sub(n.title(), question, count=1), 'note': ''} for n in close]}
+            fixes.append((m.group(0), close[0].title()))
+        for typed, n in fixes:
+            question = re.sub(r'(?<![A-Za-z])' + re.escape(typed) + r'(?![A-Za-z])', n, question, count=1)
+        return question, fixes, None
+
+    def ask(self, question, ip='-', fp=None, emit=None, history=None):
+        """A question from the chat. history = the earlier questions of this chat (used only for a follow-up).
+        emit(step, **details), when given, is told each real step as it happens (the page shows them live)."""
+        say = emit or (lambda step, **kw: None)
+        t0 = time.time()
+        asked = question = re.sub(r'\s+', ' ', str(question or '')).strip()[:600]
+        hist = [re.sub(r'\s+', ' ', h).strip()[:300] for h in (history or []) if isinstance(h, str) and h.strip()][-3:]
+        extra = {}
+        # a follow-up: written out in full with the earlier questions, then answered like any other question
+        if question and hist and FOLLOWUP.search(question):
+            full = None
+            if self.model and self.allowed(ip):
+                try:
+                    full = self.followup(question, hist)
+                except AIError as e:
+                    log({'ip': ip, 'question': question, 'note': 'follow-up rewrite failed: ' + self.model.scrub(e)[:200]})
+            if not full:
+                return {'ok': False, 'kind': 'clarify', 'by': 'program', 'as_of': self.data.as_of.isoformat(), 'ms': int((time.time() - t0) * 1000),
+                        'message': 'This looks like a follow-up to your last question, but it could not be linked to it just now. Please ask it in full:',
+                        'options': [{'question': hist[-1], 'note': 'your last question'}]}
+            if q_key(full) != q_key(question):
+                say('followup', read_as=full)
+                question, fp = full, None
+                extra['read_as'] = full
+        # a short follow-up with nothing before it ("and in Jaipur?" as the first question): ask for the whole question
+        elif question and not hist and len(question.split()) <= 8 and (re.match(r'^\s*(and|but|also|what about|how about|same)\b', question, re.I)
+                                                                         or re.search(r'\b(of them|of these|of those|of it|the same)\b', question, re.I)):
+            return {'ok': False, 'kind': 'clarify', 'by': 'program', 'as_of': self.data.as_of.isoformat(), 'ms': int((time.time() - t0) * 1000), 'options': [],
+                    'message': 'This reads like a follow-up, but there is no earlier question in this chat. Please ask it in full, '
+                               'for example “How many open defects are there in RO Jaipur?”'}
+        # districts are not in the AI's tables: say so (the page offers the dashboard's own district figures)
+        if DISTRICT.search(question):
+            say('clarify', by='program')
+            return dict(extra, ok=False, kind='clarify', by='program', district=True, as_of=self.data.as_of.isoformat(), ms=int((time.time() - t0) * 1000), options=[],
+                        message='Districts are not in the tables the AI uses (the dashboard works districts out from the map location of each defect). '
+                                'Ask by RO, PIU or state instead.')
+        # a misspelt name: corrected when only one name is close, asked back when several are
+        if question and _TOPIC.search(question) and not re.search(r'\b(agency|agencies|contractor|concessionaire|company|limited|ltd|pvt|m/s)\b', question, re.I):
+            q2, fixes, back = self.typos(question)
+            if back:
+                say('clarify', by='program')
+                return dict(back, **extra, as_of=self.data.as_of.isoformat(), ms=int((time.time() - t0) * 1000))
+            if fixes:
+                say('typo', fixes=[{'typed': a, 'name': b} for a, b in fixes])
+                question, fp = q2, None
+                extra.update(read_as=q2, fixes=[{'typed': a, 'name': b} for a, b in fixes])
+        r = self._ask(question, ip, fp, emit)
+        r.update(extra)
+        if extra.get('read_as'):
+            r['asked'] = asked
+        return r
+
+    def type_hints(self, hints):
+        """For a defect type word: the exact stored type to use, and the types that only contain the word."""
+        out, related = [], []
+        tc = self.data.type_counts
+        for w, cols in hints:
+            if 'defect_type' not in cols:
+                continue
+            exact = [t for t in tc if t.lower() in (w, w + 's', w + 'es') or w in (t.lower() + 's', t.lower() + 'es')]
+            rel = sorted((t for t in tc if w in t.lower() and t not in exact), key=lambda t: -tc[t])[:4]
+            if not exact:
+                continue
+            txt = f'"{w}" -> trim(defect_type) = ' + ' OR '.join("'" + t.replace("'", "''") + "'" for t in exact)
+            if rel:
+                txt += ' (related types, NOT included unless the question asks for them: ' + ', '.join("'" + t + "'" for t in rel) + ')'
+                related += rel
+            out.append(txt)
+        return out, related
+
+    def _ask(self, question, ip='-', fp=None, emit=None):
         """emit(step, **details), when given, is told each real step as it happens (the page shows them live)."""
         say = emit or (lambda step, **kw: None)
         t0 = time.time()
@@ -964,6 +1094,9 @@ class Asker:
         user = f'as_of_date: {self.data.as_of.isoformat()}\nQuestion: {question}'
         if hints:
             user += '\nHints (word -> column(s) where it was found): ' + '; '.join(hint_text(question, w, c) for w, c in hints)
+        th, related = self.type_hints(hints)
+        if th:
+            user += '\nDefect types: ' + '; '.join(th)
         tier, why = route(question, hints, fp)
         rec = {'ip': ip, 'question': question, 'tier': tier, 'why': why}
         m = self.model
@@ -1028,12 +1161,17 @@ class Asker:
         rid = self._remember(sql, j.get('title') or question, q_key(question))
         ms = int((time.time() - t0) * 1000)
         rec.update(ok=True, id=rid, sql=sql, rows=len(rows), truncated=trunc, ms=ms, models=used, escalated=escalated); log(rec)
-        return {'ok': True, 'id': rid, 'saved': False, 'title': j.get('title') or '', 'assumptions': j.get('assumptions') or '',
+        res = {'ok': True, 'id': rid, 'saved': False, 'title': j.get('title') or '', 'assumptions': j.get('assumptions') or '',
                 'hints': [f'“{w}” found in {", ".join(c)}' for w, c in hints],
                 'columns': cols, 'rows': rows, 'truncated': trunc, 'sql': sql, 'ms': ms,
                 'model': f'{m.provider} · {used[-1]}', 'tier': 'strong' if used[-1] == m.strong and m.strong != m.fast else 'fast',
                 'why': (escalated and 'second try: ' + escalated) or (why if tier == 'strong' else ''), 'as_of': self.data.as_of.isoformat(),
                 'view': resolve_view(self.data, j.get('view'))}
+        # related defect types the answer did not count ("Pothole or issues on deck"): offered as a next question
+        also = [t for t in related if t.lower() not in sql.lower()]
+        if also:
+            res['also'] = [{'question': question.rstrip(' ?.') + ', including ' + t + '?', 'note': f'{self.data.type_counts[t]:,} defects of this type in all'} for t in also[:2]]
+        return res
 
     def _remember(self, sql, title, key):
         rid = uuid.uuid4().hex[:12]
@@ -1111,7 +1249,7 @@ def make_handler(asker):
             ip = self.client_address[0]
             if u.path == '/api/ask':
                 try:
-                    return self._json(asker.ask(body.get('question'), ip, body.get('fp')))
+                    return self._json(asker.ask(body.get('question'), ip, body.get('fp'), None, body.get('history') if isinstance(body.get('history'), list) else None))
                 except Exception as e:
                     log({'ip': ip, 'question': body.get('question'), 'ok': False, 'error': 'crash: ' + repr(e)[:300]})
                     return self._json({'ok': False, 'kind': 'error', 'message': 'Something went wrong in the Ask program.'}, 500)
@@ -1125,7 +1263,7 @@ def make_handler(asker):
                     except OSError:
                         pass
                 try:
-                    res = asker.ask(body.get('question'), ip, body.get('fp'), emit)
+                    res = asker.ask(body.get('question'), ip, body.get('fp'), emit, body.get('history') if isinstance(body.get('history'), list) else None)
                 except Exception as e:
                     log({'ip': ip, 'question': body.get('question'), 'ok': False, 'error': 'crash: ' + repr(e)[:300]})
                     res = {'ok': False, 'kind': 'error', 'message': 'Something went wrong in the Ask program.'}

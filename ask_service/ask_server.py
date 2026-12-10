@@ -1265,9 +1265,36 @@ def build():
     return asker
 
 
+class OneServer(ThreadingHTTPServer):
+    # Windows lets several programs listen on the same port without any error when "reuse" is on (Python's default
+    # here): an old copy then keeps answering with old code. Exclusive use makes a second copy fail at once.
+    allow_reuse_address = False
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def already_running(port):
+    """Whether something already answers on this port on this PC."""
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(('127.0.0.1', port)) == 0
+
+
 def main():
+    if already_running(CFG['port']):
+        sys.exit(f'\n  Another Ask program is already running on port {CFG["port"]} (an older window, or one started twice).\n'
+                 f'  Close it first - or end every python.exe in Task Manager - then start this again.\n'
+                 f'  (Or set another "port" in ask_service\\config.json.)')
     asker = build()
-    srv = ThreadingHTTPServer((CFG['host'], CFG['port']), make_handler(asker))
+    try:
+        srv = OneServer((CFG['host'], CFG['port']), make_handler(asker))
+    except OSError as e:
+        sys.exit(f'\n  Port {CFG["port"]} could not be used ({e}). Close the other program using it, then start this again.')
     url = f'http://localhost:{CFG["port"]}/'
     print(f'  Dashboard: {url}   (keep this window open; close it to stop)')
     if CFG['host'] != '127.0.0.1':

@@ -47,6 +47,22 @@ engineering enterprises enterprise builders developers india services consultanc
 international group industries national bridge bridges'''.split())
 
 
+# words that follow "in / of / for" but are not places ("in total", "for each", "in October")
+NOT_PLACES = set('''total each every detail details general overall numbers number terms short brief words english hindi table
+chart graph list order time future past current india nation country network system whole entire them these those
+january february march april may june july august september october november december week weeks month months year years
+today yesterday days last next this that which what percentage percent share average median average count counts
+progress status maintenance scope tenant tenants contractor contractors projects project defects defect inspections
+inspection'''.split())
+
+
+# ordinary English words that are close to place names ("than" ~ Thane, "mile" ~ ...): never read as names
+ENGLISH = set('''than then that this they them their there these those what when where which while with were have been being
+does doing done more most less least much many some such into onto over under upon very also just only even ever every
+each both either about above after again against below between could should would might must shall will your yours from
+make made take taken give given show shown tell told want need like same than other another first last next much'''.split())
+
+
 def norm(s):
     s = re.sub(r'^\s*ro\s*[-:]\s*', '', str(s or '').lower())
     return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9&]+', ' ', s)).strip()
@@ -94,6 +110,9 @@ class Names:
             self.by_key[e['key']].append(e)
             e['words'] = {w for w in e['key'].split() if len(w) >= 4 and w not in GENERIC}
         self.longest = max(len(k.split()) for k in self.by_key)
+        self.by_compact = collections.defaultdict(list)
+        for e in self.entries:
+            self.by_compact[e['key'].replace(' ', '')].append(e)
 
     # ------------------------------------------------------------------ looking up
     def _exact(self, text):
@@ -101,9 +120,12 @@ class Names:
         for f in (k, re.sub(r's$', '', k), re.sub(r'es$', '', k)):      # "potholes" -> "pothole"
             if f in self.by_key:
                 return self.by_key[f]
+        for f in (k, re.sub(r's$', '', k)):                              # written together or apart: Rangareddy / Ranga Reddy
+            if len(f) >= 5 and f.replace(' ', '') in self.by_compact:
+                return self.by_compact[f.replace(' ', '')]
         return []
 
-    def _near(self, word, kinds=None):
+    def _near(self, word, kinds=None, cut=0.8):
         """Names close to a typed word: the whole name ("hydrabad" ~ Hyderabad) or one of its words ("dwarka" in
         Devbhumi Dwarka; places only). Returns [(score, entry, 'full' | 'part')], best first."""
         out = []
@@ -112,14 +134,15 @@ class Names:
                 continue                       # contractors: only as typed in full; a part of one goes to the AI's loose match
             best, how = 0.0, 'full'
             k = e['key']
-            if ' ' not in k and abs(len(k) - len(word)) <= 2:
-                best = difflib.SequenceMatcher(None, word, k).ratio()
+            kc = k.replace(' ', '')                  # the whole name, spaces left out ("rangaredy" ~ Ranga Reddy)
+            if (' ' not in k or len(k.split()) <= 3) and abs(len(kc) - len(word)) <= 2:
+                best = difflib.SequenceMatcher(None, word, kc).ratio()
             parts = e['words'] if e['kind'] in PLACES and not (e['kind'] == 'corridor' and len(e['words']) > 1) else ()   # "Nagpur - Hyderabad" is not "Hyderabad"
             for w in parts:
                 r = 0.9 if w == word else difflib.SequenceMatcher(None, word, w).ratio() * 0.9 if abs(len(w) - len(word)) <= 2 else 0
                 if r >= 0.765 and r > best:
                     best, how = r, 'part'
-            if best >= 0.8:
+            if best >= cut:
                 out.append((best, e, how))
         out.sort(key=lambda x: (x[1]['outside'], -x[0], PRIORITY.index(x[1]['kind']), -x[1]['n']))
         return out
@@ -145,11 +168,17 @@ class Names:
         # 2. words that are not names as typed, but close to names (only in questions about this data)
         if about_data:
             for i, w in enumerate(low):
-                if i in used or len(w) < 4 or not w.isalpha() or w in common or w in GENERIC or self._qualifier_at(low, i):
+                if i in used or len(w) < 4 or not w.isalpha() or w in common or w in GENERIC or w in ENGLISH or self._qualifier_at(low, i):
                     continue
+                if len(w) < 5 and not self._place_slot(low, i):
+                    continue                           # short words ("than", "were") only where a place name goes
                 near = self._near(w)
                 if near:
                     found.append({'i': i, 'j': i, 'text': toks[i][0], 'exact': [], 'near': near})
+                    used.add(i)
+                elif self._place_slot(low, i) and w not in NOT_PLACES:
+                    found.append({'i': i, 'j': i, 'text': toks[i][0], 'exact': [], 'unknown': True,
+                                  'near': [x for x in self._near(w, PLACES, 0.65) if not x[1]['outside']]})
                     used.add(i)
         found.sort(key=lambda f: f['i'])
         fixes, notes, settled = [], [], []
@@ -180,11 +209,17 @@ class Names:
                 settled.append((f['text'], next(e for e in f['exact'] if e['kind'] == top)))
                 also = [e for e in f['exact'] if e['kind'] != top and e['kind'] in ('district', 'corridor')]
                 if f['i'] == f['j'] and top not in ('type', 'asset'):           # places that contain the name as a word
-                    also += [x[1] for x in self._near(low[f['i']], {'district', 'corridor', 'piu', 'ro'}) if x[0] >= 0.9 and x[1]['key'] != norm(f['text']) and not x[1]['outside']][:2]
+                    chosen = {e['key'].replace(' ', '') for e in f['exact']}
+                    also += [x[1] for x in self._near(low[f['i']], {'district', 'corridor', 'piu', 'ro'}) if x[0] >= 0.9 and x[2] == 'part'
+                             and x[1]['key'].replace(' ', '') not in chosen and not x[1]['outside']][:2]
                 if also:
                     notes.append(f'“{nice(f["text"])}” read as the {KINDS[top][1]}. Also in the data: '
                                  + '; '.join(f'{e["show"]} ({KINDS[e["kind"]][1]})' for e in also[:3]) + ' - name it to ask about it.')
                 continue
+            if f.get('unknown'):
+                opts = [x[1] for x in f['near']][:4]
+                return self._ask(q, toks, f, opts, f'“{f["text"]}” is not a name in the data: no RO, PIU, state, district or corridor is called that. '
+                                 + ('The closest names are:' if opts else 'Please check the spelling, or ask by RO, PIU or state.'))
             near = [x for x in f['near'] if not x[1]['outside']] or f['near']      # other tenants only when nothing else fits
             if not about_data and near[0][2] == 'part':
                 continue
@@ -207,6 +242,15 @@ class Names:
         # what the AI is told: each settled name, its column, its stored spelling and where that column exists
         hints = [f'"{text}" = {KINDS[e["kind"]][0]} \'{e["name"]}\' ({WHERE[KINDS[e["kind"]][0]]})' for text, e in settled]
         return {'ask': None, 'question': q, 'fixes': fixes, 'notes': notes, 'hints': hints}
+
+    def _place_slot(self, low, i):
+        """Whether a word stands where a place name goes: "in X", "for the X", "X district", "PIU X"."""
+        j = i - 1
+        if j >= 0 and low[j] == 'the':
+            j -= 1
+        if j >= 0 and low[j] in ('in', 'at', 'of', 'for', 'on', 'near', 'under', 'from', 'within', 'across'):
+            return True
+        return bool(self._qualifier(low, i, i)[0])
 
     def _qualifier_at(self, low, i):
         return any(re.fullmatch(p, low[i]) for _, p in QUALIFIERS)

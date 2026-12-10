@@ -381,7 +381,8 @@ _TOPIC = re.compile(r'defect|issue|pothole|crack|complaint|repair|inspect|\bjis?
                     r'|contractor|agency|concessionaire|corridor|asset|bridge|culvert|pavement|drain|status|coverage|\bdue\b', re.I)
 
 # a follow-up that only makes sense with the question before it ("and in Jaipur?", "how many of them are open?")
-FOLLOWUP = re.compile(r"^\s*(and|but|also|what about|how about|then|now|same|only|just|of (them|these|those)|in|for|by|with|out of)\b"
+FOLLOWUP = re.compile(r"^\s*(?:by\s+)?(?:ro|piu|pio|state|regional office)s?\s*(?:wise)?\s*[?.!]*\s*$"
+                      r"|^\s*(and|but|also|what about|how about|then|now|same|only|just|of (them|these|those)|in|for|by|with|out of)\b"
                       r"|\b(them|these|those|same|above|previous|earlier|instead|that one|of it|of that)\b", re.I)
 DISTRICT = re.compile(r'\bdistricts?\b|\bdistrict[- ]?wise\b', re.I)
 # ordinary words that must never be "corrected" into a place or defect name
@@ -953,6 +954,7 @@ class Asker:
         say = emit or (lambda step, **kw: None)
         t0 = time.time()
         asked = question = re.sub(r'\s+', ' ', str(question or '')).strip()[:600]
+        question = re.sub(r'\bPIO(s?)\b', r'PIU\1', question, flags=re.I)        # a common slip for PIU
         hist = [re.sub(r'\s+', ' ', h).strip()[:300] for h in (history or []) if isinstance(h, str) and h.strip()][-3:]
         extra = {}
         # a follow-up: written out in full with the earlier questions, then answered like any other question

@@ -1514,7 +1514,7 @@ registerPage('inspections', renderInspections);
    SQL shown here is written against the planned rm_report views.
    ===================================================================== */
 const ASK = { vocab: null, hist: [], svc: undefined, conv: [] };   // conv: the last questions of this chat, as answered
-const askRemember = q => { if (q) { ASK.conv.push(q); ASK.conv = ASK.conv.slice(-3) } };
+const askRemember = q => { if (q && ASK.conv[ASK.conv.length - 1] !== q) { ASK.conv.push(q); ASK.conv = ASK.conv.slice(-3) } };
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const MON3 = MONTHS.map(m => m.slice(0, 3));
 const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1571,7 +1571,7 @@ function parseTime(q) {
 /* ------------------------- parse ------------------------- */
 const NUMW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, 'twenty five': 25, thirty: 30, fifty: 50 };
 function parseQ(raw) {
-  const V = askVocab(); let q = ' ' + norm(raw).replace(/[?!.,;:]+/g, ' ').replace(/o&m|o & m|o and m/g, 'onm').replace(/[’']/g, "'") + ' ';
+  const V = askVocab(); let q = ' ' + norm(raw).replace(/\bpio(s?)\b/g, 'piu$1').replace(/[?!.,;:]+/g, ' ').replace(/o&m|o & m|o and m/g, 'onm').replace(/[’']/g, "'") + ' ';
   q = q.replace(/\b(twenty five|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|fifty)\b(?=\s+(pius?|ros?|states?|districts?|projects?|regional|contractors?|types?|nhs?|upcs?|months?|days?|weeks?|years?|most|highest|lowest|worst|best))/g, (w) => NUMW[w]);
   const S = { raw, subject: 'defects', measure: 'count', group: null, rank: null, topN: null, f: {}, notes: [], neg: false };
   // does the question mention anything this data holds? (checked again after statuses are read)
@@ -1921,7 +1921,7 @@ function askBuiltin(q, why, force) {
       ${chart}${table}
       <details class="ask-sql"><summary>SQL for the live Redshift connection</summary><pre>${esc(sql)}</pre><button class="ib" data-copy>Copy SQL</button></details>
       <div class="ask-act">${S.subject === 'defects' ? '<button class="btn pri" data-go>Show these defects</button>' : ''}${trows.length ? '<button class="btn" data-csv>Export CSV</button>' : ''}<span class="ask-ms">Built-in answer${why ? ' (' + esc(why) + ')' : ''} · ${ms} ms</span></div></div>`;
-  $('#askOut').prepend(card);
+  $('#askOut').prepend(card); askRemember(q);        // built-in answers can be followed up too
   card.querySelector('[data-copy]').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(sql); toast('SQL copied') };
   const csv = card.querySelector('[data-csv]'); if (csv) csv.onclick = () => csvDownload(`ask_${stamp()}.csv`, cols, trows);
   const go = card.querySelector('[data-go]'); if (go) go.onclick = () => askGoParsed(S, 'defects');
@@ -2098,9 +2098,16 @@ async function askAI(q) {
   catch (e) { r = { ok: false, kind: 'unreachable', message: 'The Ask program did not respond.' } }
   const how = await live.finish();
   if (r.kind === 'clarify') {
-    // districts: the AI's tables have none, but the dashboard has them (from the map) - offer that answer when the
-    // built-in reader understands the whole question
-    if (r.district) { try { const a = askAnswer(q); if (a && !a.off && !(a.S.leftover || []).length && !a.S.unsure) r.options = [{ question: q, note: 'from the dashboard map', builtin: true }, ...(r.options || [])] } catch (e) { } }
+    const full = r.read_as || q;
+    askRemember(full);            // a follow-up to this question ("by PIU", "RO") links to it, even though it was asked back
+    // districts: the AI's tables have none, but the dashboard has them (from each defect's map location) - answer
+    // from there when the built-in reader understands the whole question; else offer the forms it does understand
+    if (r.district) {
+      const ok = x => { try { const a = askAnswer(x); return !!(a && !a.off && !(a.S.leftover || []).length && !a.S.unsure) } catch (e) { return false } };
+      if (ok(full)) { card.remove(); askBuiltin(full, 'districts are worked out from the map location of each defect' + (full !== q ? ` · read as “${full}”` : ''), true); return }
+      const base = full.replace(/[?.!\s]+$/, '');
+      r.options = [base + ' by PIU', base + ' by RO'].filter(ok).map(x => ({ question: x, note: 'from the dashboard map', builtin: true }));
+    }
     askClarify(card, q, r, how); return;
   }
   if (!r.ok) {

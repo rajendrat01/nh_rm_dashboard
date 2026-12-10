@@ -1,3 +1,11 @@
+## Districts
+- defects (and all_defects) also have district_name and district_state: the district, and its state, where the
+  defect is, worked out from its map location (the same as the dashboard map). Use them for district questions,
+  e.g. district_name ILIKE '%nizamabad%'; district_state is written like 'Telangana' (compare with ILIKE). They can
+  be empty when a defect has no location.
+- Projects and joint inspections have no district: a district question about them cannot be answered; say so with
+  options (the same question for defects in that district, or for the PIU / state).
+
 ## NH numbers
 - Always match an NH with nh_match(nh_number, '<the number as typed>'), e.g. nh_match(p.nh_number, '44').
   It finds the exact NH inside lists such as '44, 765D' or '00044', so NH 44 never matches 144, 344 or 44A.
@@ -21,6 +29,11 @@
   and the change, as above. A trend over months: one row per month.
 - DuckDB date functions: strftime(d, '%Y-%m'), strftime(d, '%b %Y'), date_trunc('month', d), d - INTERVAL 7 DAY,
   date_diff('day', a, b). There is NO to_char, DATEADD or DATE_FORMAT.
+
+## Grouping
+- Group only by what the question asks for ("by PIU", "which PIU" -> piu_name only). Do not add other grouping
+  columns such as state_name or ro_name: one PIU in two states would be split into two rows and counted twice.
+  Show the RO next to a PIU, if wanted, with ANY_VALUE(ro_name), not in GROUP BY.
 
 ## Numbers first
 - Unless the question says list, show, details, records or "which ones", return counts (a summary), never the

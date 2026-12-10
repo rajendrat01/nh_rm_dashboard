@@ -193,6 +193,13 @@ if os.path.exists(os.path.join(GD, 'states_s.json')):
         tree = shapely.STRtree(geoms); pi, gi = tree.query(pts, predicate='within')
         sub[pi] = gi; out[np.where(ok)[0]] = sub; return out
     rs, rd = assign(sgeom, 255, np.uint8), assign(dgeom, 65535, np.uint16)
+    # the district (and its state) of every defect, from its map location, saved next to the Parquet exports: the
+    # Ask program reads it, so district questions get the same numbers as the dashboard map
+    dn, dsn = np.array(dname + [None], dtype=object), np.array(dstate + [None], dtype=object)
+    di = np.where(rd == 65535, len(dname), rd)
+    pd.DataFrame({'defect_id': d.defect_id.values, 'district_name': dn[di], 'district_state': dsn[di]}) \
+        .to_parquet(os.path.join(D, 'defect_districts_000.parquet'), index=False)
+    print('districts: saved for', int((rd != 65535).sum()), 'defects ->', os.path.join(D, 'defect_districts_000.parquet'))
     RB = Blob(); RB.add('s', rs); RB.add('d', rd)
     RB.write(os.path.join(OUT, 'reg.b64'))
     def lab(g): p = g.representative_point(); return [round(p.x, 3), round(p.y, 3)]

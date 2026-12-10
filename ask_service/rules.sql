@@ -1,4 +1,6 @@
 -- Report rules, applied once when the program starts. {DATA} = folder with the parquet exports.
+-- {DISTRICT_COLS} / {DISTRICT_JOIN}: the district of each defect from its map location (defect_districts_000.parquet,
+-- written by build_data.py); empty columns when that file is not there.
 -- {APPLY_EXCLUSION} = TRUE / FALSE from apply_exclusion_list in the project configuration (FALSE: excluded UPCs stay in scope).
 -- The AI model only ever sees the six tables/views created at the end of this file.
 
@@ -51,9 +53,11 @@ SELECT d.defect_id, d.defect_code, d.ucc_id, p.upc, p.project_name,
             THEN date_diff('day', CAST(d.defect_raised_date AS DATE), (SELECT as_of_date FROM snapshot)) END AS age_days,
        d.inspection_id,
        CAST(d.latitude AS DOUBLE) AS latitude, CAST(d.longitude AS DOUBLE) AS longitude,
-       d.start_chainage_km || '+' || COALESCE(d.start_chainage_m, '000') AS start_chainage
+       d.start_chainage_km || '+' || COALESCE(d.start_chainage_m, '000') AS start_chainage,
+       {DISTRICT_COLS}
 FROM read_parquet('{DATA}/defects_000.parquet') d
 JOIN all_projects p ON p.ucc_id = d.ucc_id
+{DISTRICT_JOIN}
 WHERE d.source_flag = 1;
 
 -- ---------- inspections: one row per joint inspection ----------

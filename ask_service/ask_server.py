@@ -16,6 +16,7 @@ try:
     import duckdb
 except ImportError:
     sys.exit('The "duckdb" package is missing. Run:  python -m pip install duckdb')
+import names     # which names a question refers to (names.py, next to this file)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 V1 = os.path.dirname(HERE)
@@ -384,7 +385,6 @@ _TOPIC = re.compile(r'defect|issue|pothole|crack|complaint|repair|inspect|\bjis?
 FOLLOWUP = re.compile(r"^\s*(?:by\s+)?(?:ro|piu|pio|state|regional office)s?\s*(?:wise)?\s*[?.!]*\s*$"
                       r"|^\s*(and|but|also|what about|how about|then|now|same|only|just|of (them|these|those)|in|for|by|with|out of)\b"
                       r"|\b(them|these|those|same|above|previous|earlier|instead|that one|of it|of that)\b", re.I)
-DISTRICT = re.compile(r'\bdistricts?\b|\bdistrict[- ]?wise\b', re.I)
 # ordinary words that must never be "corrected" into a place or defect name
 _COMMON_WORDS = set('''about above accident accidents across after again against agency all also among answer anything asked
 average because before being below between bridge bridges brothers budget budgets chairman change changed check closed collection
@@ -491,6 +491,11 @@ class Data:
         self.con = duckdb.connect(':memory:')
         rules = open(os.path.join(HERE, 'rules.sql'), encoding='utf-8').read().replace('{DATA}', d.replace("'", "''")) \
             .replace('{APPLY_EXCLUSION}', 'TRUE' if APPLY_EXCLUSION else 'FALSE')
+        if os.path.exists(os.path.join(CFG['data_dir'], 'defect_districts_000.parquet')):
+            rules = rules.replace('{DISTRICT_COLS}', 'r.district_name, r.district_state') \
+                .replace('{DISTRICT_JOIN}', "LEFT JOIN read_parquet('{DATA}/defect_districts_000.parquet') r ON r.defect_id = d.defect_id".replace('{DATA}', d.replace("'", "''")))
+        else:
+            rules = rules.replace('{DISTRICT_COLS}', 'CAST(NULL AS VARCHAR) AS district_name, CAST(NULL AS VARCHAR) AS district_state').replace('{DISTRICT_JOIN}', '')
         for st in self.con.extract_statements(rules):
             self.con.execute(st)
         # names typed by people rarely match the stored spelling ("G R infra projects" vs "G R Infraprojects Limited"):
@@ -514,7 +519,7 @@ class Data:
         # local name lists, used only on this PC to tell the model WHICH COLUMN a word belongs to
         self.vocab = collections.defaultdict(set)
         skip = {'other', 'others', 'misc', 'highway', 'open', 'closed', 'all', 'na', 'nil', 'none', 'test', 'testing'}
-        for tbl, cols in (('all_projects', ('ro_name', 'piu_name', 'state_name')), ('all_defects', ('defect_type', 'asset_name', 'source'))):
+        for tbl, cols in (('all_projects', ('ro_name', 'piu_name', 'state_name')), ('all_defects', ('defect_type', 'asset_name', 'source', 'district_name'))):
             for col in cols:
                 for (v,) in self.con.execute(f'SELECT DISTINCT {col} FROM {tbl} WHERE {col} IS NOT NULL').fetchall():
                     w = re.sub(r'^ro-', '', str(v).strip().lower())
@@ -538,10 +543,6 @@ class Data:
         # the word ("Pothole or issues on deck") are offered as an extra, never added silently
         self.type_counts = {str(t).strip(): n for t, n in self.con.execute(
             'SELECT trim(defect_type), COUNT(*) FROM defects WHERE defect_type IS NOT NULL GROUP BY 1').fetchall() if str(t).strip()}
-        # names a misspelt word may be meant as (RO, PIU, state, defect type), and the words of contractor names
-        self.names = {w: c for w, c in self.vocab.items() if c & {'ro_name', 'piu_name', 'state_name', 'defect_type'}}
-        self.agency_words = {w for (a,) in self.con.execute('SELECT DISTINCT agency_name FROM all_projects WHERE agency_name IS NOT NULL').fetchall()
-                             for w in re.findall(r'[a-z]{4,}', str(a).lower())}
 
     def hints(self, question):
         q = ' ' + re.sub(r'\s+', ' ', question.lower()) + ' '
@@ -784,6 +785,8 @@ class Asker:
         if os.path.exists(cn):
             self.note += '\n\n' + open(cn, encoding='utf-8').read()
         self.common = set(re.findall(r'[a-z]{3,}', self.note.lower())) | _COMMON_WORDS
+        self.names = names.Names(data.con)
+        self.names_kind_word = re.compile(r'\b(ro|piu|pio|district|state|corridor|contractor|agency)\b', re.I)
         self.results = collections.OrderedDict()      # id -> (sql, title, saved key) for export / feedback
         self.saved = Saved()
         self.sem = threading.Semaphore(4)
@@ -846,10 +849,8 @@ class Asker:
         return {'key': k, 'item': it, 'sql': sql, 'title': swap(it.get('title') or ''), 'assumptions': swap(it.get('assumptions') or ''), 'view': view, 'changed': changed}
 
     def clarify(self, question):
-        """Checks the program makes before any answer, from the data itself (no AI). Returns a "did you mean"
-        reply, or None when the question can go ahead:
-          - an NH number that is not in the data (or has no project in the report scope): the closest ones that exist
-          - a name that is both an RO and a PIU (or a state), when the question does not say which: both, with counts"""
+        """An NH number that is not in the data (or has no project in the report scope): a "did you mean" reply with
+        the closest NH numbers that exist; None when the question can go ahead. (Other names: names.py.)"""
         q = question
         wide = bool(_WIDE_SCOPE.search(q))
         pool = self.data.nh_any if wide else self.data.nh_scope
@@ -867,31 +868,6 @@ class Asker:
             else:
                 msg = f'NH {typed} is not in this data. The closest NH numbers that are:'
             return {'ok': False, 'kind': 'clarify', 'by': 'program', 'message': msg, 'options': opts}
-        ql = ' ' + q.lower() + ' '
-        if not _TOPIC.search(ql):
-            return None                                    # not about this data ("weather in Delhi"): the AI says so
-        label = {'ro_name': ('a Regional Office', lambda t: 'RO ' + t), 'piu_name': ('a PIU', lambda t: t + ' PIU'), 'state_name': ('a state', lambda t: t + ' state')}
-        for w, cols in self.data.hints(q):
-            kinds = [c for c in ('ro_name', 'piu_name', 'state_name') if c in cols]
-            if len(kinds) < 2:
-                continue
-            e = re.escape(w)
-            if re.search(r'\b(ro|r\.o|regional office|piu|district|state|state of)\s*-?\s*' + e + r'\b|\b' + e + r'\s+(ro|r\.o|piu|district|state|regional office)\b', ql):
-                continue                                   # the question says which
-            if 'ro_name' in kinds and re.search(r'\bpius?\b', ql):
-                continue                                   # "which PIU in Patna ...": PIUs are counted, so Patna is the RO
-            T = w.title()
-            forms = []
-            for c in kinds:
-                n = self.data.con.execute(f"SELECT COUNT(DISTINCT upc) FROM {'all_upc_projects' if wide else 'upc_projects'} WHERE {c} ILIKE ?", ['%' + w + '%']).fetchone()[0]
-                if n:
-                    forms.append((c, n))
-            if len(forms) < 2:
-                continue
-            rx = re.compile(r'(?:\bthe\s+)?(?<![a-z0-9])' + e + r'(?![a-z0-9])', re.I)
-            opts = [{'question': rx.sub(label[c][1](T), q, count=1), 'note': plural(n, 'project')} for c, n in forms]
-            what = ' and '.join(label[c][0] for c, _ in forms)
-            return {'ok': False, 'kind': 'clarify', 'by': 'program', 'message': f'“{T}” is both {what}. Which one do you mean?', 'options': opts}
         return None
 
     def _options(self, raw, question):
@@ -924,29 +900,6 @@ class Asker:
         j = parse_reply(self.model.chat(system, [('user', user)], self.model.fast))
         q = re.sub(r'\s+', ' ', str(j.get('question') or '')).strip()
         return q if 5 <= len(q) <= 400 else None
-
-    def typos(self, question):
-        """Words that are not in the data but are one slip away from a name that is (hydrabad -> Hyderabad).
-        One close name: corrected, and the answer says so. Several: asked back. Returns (question, fixes, reply or None)."""
-        import difflib
-        names, fixes = self.data.names, []
-        singles = [n for n in names if ' ' not in n and len(n) >= 4]
-        for m in re.finditer(r'[A-Za-z]{5,}', question):
-            w = m.group(0).lower(); forms = {w, re.sub(r's$', '', w), re.sub(r'es$', '', w)}   # potholes -> pothole
-            if forms & (set(names) | self.common | self.data.agency_words):
-                continue
-            sc = sorted(((difflib.SequenceMatcher(None, w, n).ratio(), n) for n in singles if abs(len(n) - len(w)) <= 2), reverse=True)
-            if not sc or sc[0][0] < 0.8:
-                continue
-            close = [n for r, n in sc if r >= sc[0][0] - 0.04][:3]
-            rx = re.compile(r'(?<![A-Za-z])' + re.escape(m.group(0)) + r'(?![A-Za-z])')
-            if len(close) > 1 or sc[0][0] < 0.86:          # several, or not close enough to correct without asking
-                return question, [], {'ok': False, 'kind': 'clarify', 'by': 'program', 'message': f'“{m.group(0)}” is not a name in the data. Did you mean:',
-                                      'options': [{'question': rx.sub(n.title(), question, count=1), 'note': ''} for n in close]}
-            fixes.append((m.group(0), close[0].title()))
-        for typed, n in fixes:
-            question = re.sub(r'(?<![A-Za-z])' + re.escape(typed) + r'(?![A-Za-z])', n, question, count=1)
-        return question, fixes, None
 
     def ask(self, question, ip='-', fp=None, emit=None, history=None):
         """A question from the chat. history = the earlier questions of this chat (used only for a follow-up).
@@ -981,23 +934,21 @@ class Asker:
             return {'ok': False, 'kind': 'clarify', 'by': 'program', 'as_of': self.data.as_of.isoformat(), 'ms': int((time.time() - t0) * 1000), 'options': [],
                     'message': 'This reads like a follow-up, but there is no earlier question in this chat. Please ask it in full, '
                                'for example “How many open defects are there in RO Jaipur?”'}
-        # districts are not in the AI's tables: say so (the page offers the dashboard's own district figures)
-        if DISTRICT.search(question):
-            say('clarify', by='program')
-            return dict(extra, ok=False, kind='clarify', by='program', district=True, as_of=self.data.as_of.isoformat(), ms=int((time.time() - t0) * 1000), options=[],
-                        message='Districts are not in the tables the AI uses (the dashboard works districts out from the map location of each defect). '
-                                'Ask by RO, PIU or state instead.')
-        # a misspelt name: corrected when only one name is close, asked back when several are
-        if question and _TOPIC.search(question) and not re.search(r'\b(agency|agencies|contractor|concessionaire|company|limited|ltd|pvt|m/s)\b', question, re.I):
-            q2, fixes, back = self.typos(question)
-            if back:
+        # names: every name in the question looked up in every list of the data (names.py) - answer, ask which one,
+        # or offer the closest. An answer someone marked 👍 for exactly this question still wins.
+        it, res = (self.saved.items.get(q_key(question)) if question else None), None
+        if question and not (it and it.get('verified') and not it.get('disabled')):
+            res = self.names.resolve(question, self.common, bool(_TOPIC.search(question) or self.names_kind_word.search(question)))
+            if res['ask']:
                 say('clarify', by='program')
-                return dict(back, **extra, as_of=self.data.as_of.isoformat(), ms=int((time.time() - t0) * 1000))
-            if fixes:
-                say('typo', fixes=[{'typed': a, 'name': b} for a, b in fixes])
-                question, fp = q2, None
-                extra.update(read_as=q2, fixes=[{'typed': a, 'name': b} for a, b in fixes])
-        r = self._ask(question, ip, fp, emit)
+                return dict(res['ask'], **extra, as_of=self.data.as_of.isoformat(), ms=int((time.time() - t0) * 1000))
+            if res['fixes']:
+                say('typo', fixes=res['fixes'])
+                question, fp = res['question'], None
+                extra.update(read_as=question, fixes=res['fixes'])
+            if res['notes']:
+                extra['name_notes'] = res['notes']
+        r = self._ask(question, ip, fp, emit, res.get('hints') if question and res else None)
         r.update(extra)
         if extra.get('read_as'):
             r['asked'] = asked
@@ -1021,7 +972,7 @@ class Asker:
             out.append(txt)
         return out, related
 
-    def _ask(self, question, ip='-', fp=None, emit=None):
+    def _ask(self, question, ip='-', fp=None, emit=None, name_hints=None):
         """emit(step, **details), when given, is told each real step as it happens (the page shows them live)."""
         say = emit or (lambda step, **kw: None)
         t0 = time.time()
@@ -1098,6 +1049,9 @@ class Asker:
         user = f'as_of_date: {self.data.as_of.isoformat()}\nQuestion: {question}'
         if hints:
             user += '\nHints (word -> column(s) where it was found): ' + '; '.join(hint_text(question, w, c) for w, c in hints)
+        if name_hints:
+            user += '\nNames in the question, settled by the program against the data (follow these over the hints above; ' \
+                    'match the stored spelling, e.g. column ILIKE \'stored name\'): ' + '; '.join(name_hints)
         th, related = self.type_hints(hints)
         if th:
             user += '\nDefect types: ' + '; '.join(th)
@@ -1106,6 +1060,7 @@ class Asker:
         m = self.model
         # second try always uses the other model: stronger if the fast one failed, faster if the strong one is slow or busy
         plan = [m.fast, m.strong] if tier == 'fast' else [m.strong, m.fast]
+        kept = None
         turns, used, escalated, last = [('user', user)], [], None, None
         with self.sem:
             for attempt, model in enumerate(plan, 1):
@@ -1142,6 +1097,16 @@ class Asker:
                 try:
                     cols, rows, trunc = self.data.run(sql, CFG['rows_shown'])
                     say('run', rows=len(rows), truncated=trunc, ms=int((time.time() - t0) * 1000), as_of=as_of)
+                    if not rows and attempt == 1:
+                        # nothing found: often one filter written wrong (a name, a column, a LIKE pattern) - one more look
+                        # by the other model; if it finds nothing either, the first answer ("no rows") stands
+                        kept = (sql, j, cols, rows, trunc)
+                        escalated = 'the query found no rows'
+                        say('retry', reason='the query found no rows; asking for a second look at its filters')
+                        turns = turns + [('assistant', json.dumps({'sql': sql})), ('user', 'That query returned no rows. Check every filter against the '
+                                         'question and the hints (names, columns, LIKE patterns). If the answer really is none, reply with the same query.')]
+                        last = ('empty', 'The query found no rows.', sql)
+                        continue
                     last = None
                     break
                 except Exception as e:
@@ -1150,6 +1115,8 @@ class Asker:
                     escalated = escalated or 'query failed: ' + err[:80]
                     say('retry', reason='the query failed (' + err[:80] + '); asking for a corrected one')
                     turns = turns + [('assistant', json.dumps({'sql': sql})), ('user', f'That query failed with this error: {err}\nReply with corrected JSON in the same format.')]
+            if last and kept:                              # the second look did not give an answer: the first one stands
+                sql, j, cols, rows, trunc = kept; last = None
             if last:
                 kind, msg, bad_sql = last
                 rec.update(ok=False, models=used, escalated=escalated, error=kind + ': ' + msg[:200], sql=bad_sql); log(rec)

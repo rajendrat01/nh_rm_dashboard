@@ -531,16 +531,6 @@ async function askStream(q, live) {
   return out || { ok: false, kind: 'unreachable', message: 'The Ask program stopped before answering.' };
 }
 /* ---------- "Did you mean": the question needs a detail, or the data cannot answer it as asked ---------- */
-// edit distance between two short words
-function askEd(a, b) { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c.push(Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1]))); p = c } return p[b.length] }
-// districts whose name (or a word of it) is close to a word of the question: [[typed word, district], ...], best first
-function askDistrictsNear(q) {
-  const V = askVocab(), words = (q.toLowerCase().match(/[a-z]{4,}/g) || []).filter(w => !/^(what|which|where|open|defects?|district|districts|there|many|much|closed|raised|show|list|with|from|pending|past|total|number|projects?|inspections?)$/.test(w));
-  const best = new Map();
-  for (const d of V.district) for (const part of [norm(d.n), ...norm(d.n).split(/[^a-z]+/)].filter(x => x.length >= 4))
-    for (const w of words) { const sc = 1 - askEd(w, part) / Math.max(w.length, part.length); if (sc >= 0.75 && (!best.has(d) || sc > best.get(d)[1])) best.set(d, [w, sc]) }
-  return [...best].sort((a, b) => b[1][1] - a[1][1]).slice(0, 3).map(([d, [w]]) => [w, d]);
-}
 // r = { message, options: [{ question, note }], by: 'program' | 'ai' | 'builtin', model, ms }
 function askClarify(card, q, r, how) {
   const opts = r.options || [];
@@ -553,7 +543,6 @@ function askClarify(card, q, r, how) {
   card.querySelectorAll('.ask-opt').forEach(b => b.onclick = () => {
     card.querySelectorAll('.ask-opt').forEach(x => x.classList.toggle('on', x === b));
     const o = opts[+b.dataset.i];
-    if (o.builtin) { askBuiltin(o.question, 'district figures from the dashboard map', true); return }
     $('#askQ').value = o.question; askRun();
   });
 }
@@ -601,22 +590,6 @@ async function askAI(q) {
   if (r.kind === 'clarify') {
     const full = r.read_as || q;
     askRemember(full);            // a follow-up to this question ("by PIU", "RO") links to it, even though it was asked back
-    // districts: the AI's tables have none, but the dashboard has them (from each defect's map location) - answer
-    // from there when the built-in reader understands the whole question; else offer the forms it does understand
-    if (r.district) {
-      const ok = x => { try { const a = askAnswer(x); return !!(a && !a.off && !(a.S.leftover || []).length && !a.S.unsure) } catch (e) { return false } };
-      if (ok(full)) { card.remove(); askBuiltin(full, 'districts are worked out from the map location of each defect' + (full !== q ? ` · read as “${full}”` : ''), true); return }
-      const base = full.replace(/[?.!\s]+$/, '');
-      r.options = [base + ' by PIU', base + ' by RO'].filter(ok).map(x => ({ question: x, note: 'from the dashboard map', builtin: true }));
-      // a district name the map does not have as typed ("Dwaraka"): offer the closest district names that it has
-      if (!r.options.length) {
-        const near = askDistrictsNear(base);
-        if (near.length) {
-          r.options = near.map(([w, d]) => ({ question: base.replace(new RegExp('\\b' + reEsc(w) + '\\b', 'i'), d.n), note: d.s ? 'district in ' + d.s.replace(/\b\w+/g, x => x[0] + x.slice(1).toLowerCase()) : 'district', builtin: true })).filter(o => ok(o.question));
-          if (r.options.length) r.message = `“${near[0][0]}” is not a district name in the map data. Did you mean:`;
-        }
-      }
-    }
     askClarify(card, q, r, how); return;
   }
   if (!r.ok) {
@@ -647,7 +620,7 @@ async function askAI(q) {
   const goPage = goV ? goV.page : goS ? askPageFor(goS) : null, goDesc = goV ? askViewDesc(goV) : '';
   const nm = s => String(s).replace(/^RO-/, 'RO ');
   if (r.ok) askRemember(r.read_as || q);
-  const notes = [r.read_as ? `Read as: “${r.read_as}”` + (r.fixes && r.fixes.length ? ` (${r.fixes.map(f => `“${f.typed}” is not in the data; read as ${f.name}`).join(', ')})` : ' (with your earlier question)') : '', r.pattern ? `Same question as “${r.matched}”, only the ${(r.changed || []).map(c => `${c.label} changed: ${nm(c.from)} → ${nm(c.to)}`).join(', ')} — answered with its checked query, without the AI`
+  const notes = [...(r.name_notes || []), r.read_as ? `Read as: “${r.read_as}”` + (r.fixes && r.fixes.length ? ` (${r.fixes.map(f => `“${f.typed}” is not in the data; read as ${f.name}`).join(', ')})` : ' (with your earlier question)') : '', r.pattern ? `Same question as “${r.matched}”, only the ${(r.changed || []).map(c => `${c.label} changed: ${nm(c.from)} → ${nm(c.to)}`).join(', ')} — answered with its checked query, without the AI`
     : r.matched ? `Same meaning as a saved question: “${r.matched}”` : '', r.assumptions, ...(r.hints || []),
     goV && goV.unmatched && goV.unmatched.length ? 'Not found among the dashboard filters: ' + goV.unmatched.join(', ') : ''].filter(Boolean);
   card.querySelector('.ask-a').innerHTML = `${head}

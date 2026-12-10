@@ -957,8 +957,10 @@ class Asker:
         question = re.sub(r'\bPIO(s?)\b', r'PIU\1', question, flags=re.I)        # a common slip for PIU
         hist = [re.sub(r'\s+', ' ', h).strip()[:300] for h in (history or []) if isinstance(h, str) and h.strip()][-3:]
         extra = {}
+        # "okay then by PIU", "so what about Patna": the filler words in front do not change what is asked
+        core = re.sub(r'^\s*(?:(?:ok|okay|k|then|so|now|fine|alright|all right|right|yes|yeah|hmm+|please|well|great|cool|thanks|thank you)\b[\s,.!]*)+', '', question, flags=re.I)
         # a follow-up: written out in full with the earlier questions, then answered like any other question
-        if question and hist and FOLLOWUP.search(question):
+        if question and hist and FOLLOWUP.search(core):
             full = None
             if self.model and self.allowed(ip):
                 try:
@@ -974,8 +976,8 @@ class Asker:
                 question, fp = full, None
                 extra['read_as'] = full
         # a short follow-up with nothing before it ("and in Jaipur?" as the first question): ask for the whole question
-        elif question and not hist and len(question.split()) <= 8 and (re.match(r'^\s*(and|but|also|what about|how about|same)\b', question, re.I)
-                                                                         or re.search(r'\b(of them|of these|of those|of it|the same)\b', question, re.I)):
+        elif question and not hist and len(core.split()) <= 8 and (re.match(r'^\s*(and|but|also|what about|how about|same|by)\b', core, re.I)
+                                                                     or re.search(r'\b(of them|of these|of those|of it|the same)\b', core, re.I)):
             return {'ok': False, 'kind': 'clarify', 'by': 'program', 'as_of': self.data.as_of.isoformat(), 'ms': int((time.time() - t0) * 1000), 'options': [],
                     'message': 'This reads like a follow-up, but there is no earlier question in this chat. Please ask it in full, '
                                'for example “How many open defects are there in RO Jaipur?”'}

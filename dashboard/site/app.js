@@ -1571,7 +1571,7 @@ function parseTime(q) {
 /* ------------------------- parse ------------------------- */
 const NUMW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, 'twenty five': 25, thirty: 30, fifty: 50 };
 function parseQ(raw) {
-  const V = askVocab(); let q = ' ' + norm(raw).replace(/\bpio(s?)\b/g, 'piu$1').replace(/[?!.,;:]+/g, ' ').replace(/o&m|o & m|o and m/g, 'onm').replace(/[’']/g, "'") + ' ';
+  const V = askVocab(); let q = ' ' + norm(raw).replace(/\bpio(s?)\b/g, 'piu$1').replace(/\b(grouped|group|broken down|broken up|split|split up|break up|breakup|breakdown|categori[sz]ed|sorted)\s+by\b/g, 'by').replace(/[?!.,;:]+/g, ' ').replace(/o&m|o & m|o and m/g, 'onm').replace(/[’']/g, "'") + ' ';
   q = q.replace(/\b(twenty five|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|fifty)\b(?=\s+(pius?|ros?|states?|districts?|projects?|regional|contractors?|types?|nhs?|upcs?|months?|days?|weeks?|years?|most|highest|lowest|worst|best))/g, (w) => NUMW[w]);
   const S = { raw, subject: 'defects', measure: 'count', group: null, rank: null, topN: null, f: {}, notes: [], neg: false };
   // does the question mention anything this data holds? (checked again after statuses are read)
@@ -2040,6 +2040,16 @@ async function askStream(q, live) {
   return out || { ok: false, kind: 'unreachable', message: 'The Ask program stopped before answering.' };
 }
 /* ---------- "Did you mean": the question needs a detail, or the data cannot answer it as asked ---------- */
+// edit distance between two short words
+function askEd(a, b) { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c.push(Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1]))); p = c } return p[b.length] }
+// districts whose name (or a word of it) is close to a word of the question: [[typed word, district], ...], best first
+function askDistrictsNear(q) {
+  const V = askVocab(), words = (q.toLowerCase().match(/[a-z]{4,}/g) || []).filter(w => !/^(what|which|where|open|defects?|district|districts|there|many|much|closed|raised|show|list|with|from|pending|past|total|number|projects?|inspections?)$/.test(w));
+  const best = new Map();
+  for (const d of V.district) for (const part of [norm(d.n), ...norm(d.n).split(/[^a-z]+/)].filter(x => x.length >= 4))
+    for (const w of words) { const sc = 1 - askEd(w, part) / Math.max(w.length, part.length); if (sc >= 0.75 && (!best.has(d) || sc > best.get(d)[1])) best.set(d, [w, sc]) }
+  return [...best].sort((a, b) => b[1][1] - a[1][1]).slice(0, 3).map(([d, [w]]) => [w, d]);
+}
 // r = { message, options: [{ question, note }], by: 'program' | 'ai' | 'builtin', model, ms }
 function askClarify(card, q, r, how) {
   const opts = r.options || [];
@@ -2107,6 +2117,14 @@ async function askAI(q) {
       if (ok(full)) { card.remove(); askBuiltin(full, 'districts are worked out from the map location of each defect' + (full !== q ? ` · read as “${full}”` : ''), true); return }
       const base = full.replace(/[?.!\s]+$/, '');
       r.options = [base + ' by PIU', base + ' by RO'].filter(ok).map(x => ({ question: x, note: 'from the dashboard map', builtin: true }));
+      // a district name the map does not have as typed ("Dwaraka"): offer the closest district names that it has
+      if (!r.options.length) {
+        const near = askDistrictsNear(base);
+        if (near.length) {
+          r.options = near.map(([w, d]) => ({ question: base.replace(new RegExp('\\b' + reEsc(w) + '\\b', 'i'), d.n), note: d.s ? 'district in ' + d.s.replace(/\b\w+/g, x => x[0] + x.slice(1).toLowerCase()) : 'district', builtin: true })).filter(o => ok(o.question));
+          if (r.options.length) r.message = `“${near[0][0]}” is not a district name in the map data. Did you mean:`;
+        }
+      }
     }
     askClarify(card, q, r, how); return;
   }

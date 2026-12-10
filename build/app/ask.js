@@ -36,6 +36,27 @@ function grab(q, list) {
   return { hits, rest: s.trim() };
 }
 
+// edit distance between two short words, and names close to a word the reader does not know (dwaraka ~ Dwarka)
+function askEd(a, b) { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c.push(Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1]))); p = c } return p[b.length] }
+function askNear(w, kinds) {
+  const V = askVocab(), out = [], sc = (a, b) => 1 - askEd(a, b) / Math.max(a.length, b.length);
+  for (const kind of kinds) for (const o of V[kind] || []) {
+    let best = 0;
+    for (const k of o.keys) {
+      const kc = k.replace(/[^a-z0-9]/g, '');                       // the whole name, spaces left out (Ranga Reddy)
+      if (Math.abs(kc.length - w.length) <= 2) best = Math.max(best, sc(w, kc));
+      if (kind !== 'type') for (const part of k.split(/[^a-z0-9]+/)) if (part.length >= 4 && part !== kc && Math.abs(part.length - w.length) <= 2) best = Math.max(best, sc(w, part) * 0.9);
+    }
+    if (best >= 0.75) out.push({ kind, o, score: best });
+  }
+  const seen = new Set();
+  return out.sort((a, b) => b.score - a.score).filter(c => { const k = c.kind + '|' + norm(c.o.n); if (seen.has(k)) return false; seen.add(k); return true });
+}
+const ASK_KIND = { ro: ['Regional Office', n => 'RO ' + n.replace(/^RO-/, '')], piu: ['PIU', n => n + ' PIU'], state: ['state', n => n + ' state'], district: ['district', n => n + ' district'], type: ['defect type', n => n] };
+// "more than 180 days" etc.: a = the defect's days, c = { op, n }
+const askCmp = (a, c) => c.op === '>' ? a > c.n : c.op === '>=' ? a >= c.n : c.op === '<' ? a < c.n : a <= c.n;
+const ASK_OPW = { '>': 'more than', '>=': 'at least', '<': 'less than', '<=': 'at most' };
+
 /* ------------------------- time ------------------------- */
 const dayOfYMD = (y, m, d) => dayOf(new Date(Date.UTC(y, m, d)));
 function monthRange(y, m) { const d0 = dayOfYMD(y, m, 1), d1 = dayOfYMD(y, m + 1, 1) - 1; return { d0, d1: Math.min(d1, TODAY), label: MONTHS[m][0].toUpperCase() + MONTHS[m].slice(1) + ' ' + y, partial: d1 > TODAY, mon: (y - 2020) * 12 + m } }
@@ -62,9 +83,24 @@ function parseTime(q) {
 /* ------------------------- parse ------------------------- */
 const NUMW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, 'twenty five': 25, thirty: 30, fifty: 50 };
 function parseQ(raw) {
-  const V = askVocab(); let q = ' ' + norm(raw).replace(/\bpio(s?)\b/g, 'piu$1').replace(/\b(grouped|group|broken down|broken up|split|split up|break up|breakup|breakdown|categori[sz]ed|sorted)\s+by\b/g, 'by').replace(/[?!.,;:]+/g, ' ').replace(/o&m|o & m|o and m/g, 'onm').replace(/[’']/g, "'") + ' ';
+  const V = askVocab(), q0 = ' ' + norm(raw) + ' '; let q = ' ' + norm(raw).replace(/\bpio(s?)\b/g, 'piu$1').replace(/\b(grouped|group|broken down|broken up|split|split up|break up|breakup|breakdown|categori[sz]ed|sorted)\s+by\b/g, 'by').replace(/[?!.,;:]+/g, ' ').replace(/o&m|o & m|o and m/g, 'onm').replace(/[’']/g, "'") + ' ';
   q = q.replace(/\b(twenty five|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|fifty)\b(?=\s+(pius?|ros?|states?|districts?|projects?|regional|contractors?|types?|nhs?|upcs?|months?|days?|weeks?|years?|most|highest|lowest|worst|best))/g, (w) => NUMW[w]);
   const S = { raw, subject: 'defects', measure: 'count', group: null, rank: null, topN: null, f: {}, notes: [], neg: false };
+  // conditions on age first, so their words ("at least", "over") are not read as rankings or statuses
+  // "open for more than 180 days", "older than 6 months", "180+ days old", "past due by more than 30 days"
+  { const OP = '(more than|over|above|greater than|longer than|older than|at least|minimum of|less than|under|below|fewer than|shorter than|newer than|within|up to|upto|not more than|at most|>=|<=|>|<)';
+    const UNIT = '(days?|weeks?|months?|years?)';
+    let m = q.match(new RegExp('\\b(?:(past due|overdue|delayed|late|beyond (?:the )?due(?: date)?)\\s+(?:by\\s+|for\\s+)?)?(?:(?:open|pending|outstanding|unresolved|lying|old|aged?)\\s+)?(?:for\\s+|since\\s+)?' + OP + '\\s*(\\d+)\\s*' + UNIT + '(?:\\s+(?:old|ago))?\\b'));
+    let op, n, unit, late;
+    if (m) { const w = m[2]; op = /more|over|above|greater|longer|older|^>$/.test(w) ? '>' : /least|minimum|^>=$/.test(w) ? '>=' : /less|under|below|fewer|shorter|newer|^<$/.test(w) ? '<' : '<='; n = +m[3]; unit = m[4]; late = !!m[1] }
+    else if ((m = q.match(/\b(\d+)\s*\+\s*(days?|weeks?|months?|years?)(?:\s+(?:old|ago))?\b/))) { op = '>='; n = +m[1]; unit = m[2]; late = false }
+    if (m) {
+      n *= /^week/.test(unit) ? 7 : /^month/.test(unit) ? 30 : /^year/.test(unit) ? 365 : 1;
+      if (!late && /\b(past due|overdue|delayed)\b/.test(q.slice(Math.max(0, m.index - 30), m.index)) && !/\bopen\b/.test(q.slice(Math.max(0, m.index - 12), m.index))) late = true;
+      if (late) { S.f.late = { op, n }; S.f.status = 'over'; S.notes.push(`Past due by ${ASK_OPW[op]} ${n} days: days since the due date, on the data date`) }
+      else { S.f.age = { op, n }; if (!S.f.status || S.f.status === 'closed') S.f.status = 'open'; S.notes.push(`Open for ${ASK_OPW[op]} ${n} days: days since the defect was raised, on the data date`) }
+      q = q.replace(m[0], ' ¤ ');
+    } }
   // does the question mention anything this data holds? (checked again after statuses are read)
   S.hasTopic = /defect|issue|pothole|crack|complaint|repair|inspect|\bjis?\b|projects?\b|contracts?\b|\bupcs?\b|\buccs?\b|\bkms?\b|kilomet|length|\batr\b|stretch|backlog|overdue|past due|delayed|pending|outstanding|unresolved|critical|rectif|closure|closed\b|raised\b/.test(q);
   // subject
@@ -146,8 +182,23 @@ function parseQ(raw) {
   if (S.subject === 'defects' && S.rank && !S.group) S.group = 'ro';
   // words left over that this parser does not understand: if any, it must not claim to know the meaning
   S.leftover = q.replace(/¤/g, ' ').split(/[^a-z0-9&%]+/).filter(w => w && !ASK_KNOWN.has(w) && !/^\d+$/.test(w) && !/^20\d\d$/.test(w));
+  // a word it does not know but that is close to a name: one clear match is used (and said); several are asked about
+  S.fixes = [];
+  for (const w of [...new Set(S.leftover)]) {
+    if (w.length < 4 || ASK_CONDITION.test(w)) continue;
+    const qm = q0.match(new RegExp('\\b(piu|pio|ro|regional office|district|state)\\s+' + reEsc(w) + '\\b|\\b' + reEsc(w) + '\\s+(piu|pio|ro|district|state)\\b'));
+    const qual = qm ? { piu: 'piu', pio: 'piu', ro: 'ro', 'regional office': 'ro', district: 'district', state: 'state' }[qm[1] || qm[2]] : null;
+    const c = askNear(w, qual ? [qual] : ['ro', 'piu', 'state', 'district', 'type']);
+    if (!c.length) continue;
+    const clear = c[0].score >= (qual ? 0.8 : 0.86) && !(c[1] && c[1].score >= c[0].score - 0.04);
+    S.leftover = S.leftover.filter(x => x !== w);
+    if (clear) { const { kind, o } = c[0]; S.f[kind] = [...(S.f[kind] || []), o]; S.fixes.push({ typed: w, name: o.n, kind }); S.notes.push(`“${w}” is not a name in the data; read as ${o.n.replace(/^RO-/, 'RO ').replace(/\b[A-Z]{3,}\b/g, x => x[0] + x.slice(1).toLowerCase())} (${ASK_KIND[kind][0]})`) }
+    else if (!S.nearAsk) S.nearAsk = { word: w, qual: !!qual, cands: c.slice(0, 4) };
+  }
   return S;
 }
+// words that are conditions: a number shown without them would be wrong, so they are never left out
+const ASK_CONDITION = /^(more|less|than|over|above|below|under|least|most|older|newer|before|after|between|within|except|excluding|exclude|only|without|greater|fewer|longer|shorter|exactly|equal|atleast|atmost|upto|beyond|minimum|maximum)$/;
 const ASK_KNOWN = new Set(`how many much what which who whose where when is are was were the a an of in on for to by with from and or at as per each every all any there their its it this that these those do does did doing done have has had having be been being give show list tell me us please count number numbers total totals no not top bottom first highest lowest most least maximum minimum max min best worst largest biggest greatest fewest smallest leading poorest rank ranking ranked compare comparison breakdown split distribution wise across among
 defects defect issues issue complaints complaint open opened outstanding unresolved pending live active closed close closing resolved rectified fixed completed attended past due overdue over delayed delay late beyond breach breached exceeded within time on critical atr atrs submitted submit not rejected sent back verification approval awaiting verified under
 ro ros r o regional office offices region regions piu pius state states district districts nh nhs national highway highways project projects contract contracts upc upcs ucc uccs stretch stretches km kms kilometre kilometer kilometres kilometers length network
@@ -166,7 +217,7 @@ function askFingerprint(raw) {
   const ids = k => S.f[k] ? S.f[k].map(o => o.i).sort((a, b) => a - b).join('.') : '';
   return JSON.stringify([S.subject, S.measure, S.neg ? 1 : 0, S.allTime ? 1 : 0, S.insPending ? 1 : 0, S.notStarted ? 1 : 0, S.group || '', S.rank || '', S.topN || 0, S.scope, S.dateField,
     S.f.status || '', S.f.bk || 0, S.f.crit ? 1 : 0, ids('tenant'), ids('ro'), ids('state'), ids('piu'), ids('district'), ids('type'), ids('asset'), ids('src'), (S.f.nh || []).join('.'), S.f.upc || '',
-    S.time ? S.time.d0 + '-' + S.time.d1 : '']);
+    S.time ? S.time.d0 + '-' + S.time.d1 : '', S.f.age ? S.f.age.op + S.f.age.n : '', S.f.late ? S.f.late.op + S.f.late.n : '']);
 }
 
 /* ------------------------- compute ------------------------- */
@@ -224,6 +275,8 @@ function askDefects(S) {
     } else {
       if (denOpen && !open) continue; if (f.crit && numStatus !== 'crit' && !DF.cr[i]) continue;
     }
+    if (f.age && (!open || DF.rd[i] === NULLDAY || !askCmp(TODAY - DF.rd[i], f.age))) continue;
+    if (f.late && (!open || DF.dd[i] === NULLDAY || DF.dd[i] >= TODAY || !askCmp(TODAY - DF.dd[i], f.late))) continue;
     if (S.measure === 'tat' && (open || DF.cd[i] === NULLDAY || DF.rd[i] === NULLDAY)) continue;
     if (S.measure === 'age' && !open) continue;
     const [k, lab] = keyOf(S, 'd', i, p); let g = G.get(k); if (!g) G.set(k, g = { k, lab, n: 0, num: 0, sum: 0, days: [] });
@@ -291,6 +344,7 @@ function askSQL(S) {
     let sel;
     if (S.measure === 'pct') { const num = { open: "d.status = 'Open'", closed: "d.status = 'Closed'", over: 'd.is_past_due', intime: 'NOT d.is_past_due', bk: `d.atr_stage = ${q(BK[f.bk] || '')}`, crit: 'd.is_critical' }[S.numStatus || 'closed'] || "d.status = 'Closed'"; if (['over', 'intime', 'bk'].includes(S.numStatus)) W.push("d.status = 'Open'"); sel = `ROUND(100.0 * SUM(CASE WHEN ${num} THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) AS pct, COUNT(*) AS defects` }
     else { if (f.status) W.push(stc[f.status]); if (f.bk) W.push(`d.atr_stage = ${q(BK[f.bk])}`); if (f.crit) W.push('d.is_critical');
+      if (f.age) W.push(`d.age_days ${f.age.op} ${f.age.n}`); if (f.late) W.push(`d.days_past_due ${f.late.op} ${f.late.n}`);
       sel = S.measure === 'tat' ? "MEDIAN(DATEDIFF(day, d.raised_date, d.closed_date)) AS median_days, ROUND(AVG(DATEDIFF(day, d.raised_date, d.closed_date)::float), 1) AS avg_days" : S.measure === 'age' ? "MEDIAN(DATEDIFF(day, d.raised_date, CURRENT_DATE)) AS median_age_days" : 'COUNT(*) AS defects';
       if (S.measure === 'tat') W.push("d.status = 'Closed'"); if (S.measure === 'age') W.push("d.status = 'Open'") }
     const g = S.group === 'month' ? `DATE_TRUNC('month', ${dcol})` : gcol;
@@ -333,7 +387,7 @@ function askAnswer(raw) {
     if (pct) { const what = stW[R.numStatus] || 'closed'; head = `<b>${fv(T.v)}</b> of ${R.denOpen ? 'open ' : ''}defects are ${what}`; sub = `${fmt(T.num)} of ${fmt(T.n)} ${R.denOpen ? 'open ' : ''}defects${tl ? ' ' + dw + tl : ''}` }
     else if (S.measure === 'tat') { head = `Half of the closed ${S.f.type ? S.f.type.map(o => o.n.toLowerCase()).join('/') + ' ' : ''}defects were closed within <b>${fv(T.v)}</b>`; sub = `median time from raising to closing · average ${T.avg != null ? Math.round(T.avg) + ' days' : '–'} · ${fmt(T.n)} closed defects${tl ? ' closed' + tl : ''}` }
     else if (S.measure === 'age') { head = `Open defects are <b>${fv(T.v)}</b> old (median)`; sub = `average age ${T.avg != null ? Math.round(T.avg) + ' days' : '–'} · ${fmt(T.n)} open defects` }
-    else { head = `<b>${fmt(T.v)}</b> ${noun}${where ? ' in ' + esc(where.replace(/RO-/g, 'RO ')) : ''}${tl ? ' ' + dw + tl : ''}`; sub = '' }
+    else { head = `<b>${fmt(T.v)}</b> ${noun}${where ? ' in ' + esc(where.replace(/RO-/g, 'RO ')) : ''}${tl ? ' ' + dw + tl : ''}${S.f.age ? `, open for ${ASK_OPW[S.f.age.op]} ${fmt(S.f.age.n)} days` : ''}${S.f.late ? `, past due by ${ASK_OPW[S.f.late.op]} ${fmt(S.f.late.n)} days` : ''}`; sub = '' }
     cols = [S.group ? ({ ro: 'Regional Office', piu: 'PIU', state: 'State', district: 'District', month: 'Month', type: 'Defect type', src: 'Source', asset: 'Asset', nh: 'NH', tenant: 'Tenant', agency: 'Agency', mode: 'Mode', upc: 'Project' })[S.group] : '', pct ? '%' : S.measure === 'tat' ? 'Median days to close' : S.measure === 'age' ? 'Median age' : 'Defects', pct ? 'Defects' : S.measure === 'tat' || S.measure === 'age' ? 'Average' : 'Share'];
     trows = rows.map(r => [r.lab.replace(/^RO-/, ''), fv(r.v), pct ? fmt(r.n) : S.measure === 'tat' || S.measure === 'age' ? (r.avg != null ? Math.round(r.avg) + ' d' : '–') : pc(r.v / Math.max(1, T.n))]);
   } else if (S.subject === 'inspections') {
@@ -394,6 +448,11 @@ function askBuiltin(q, why, force) {
   if (A2.off) { card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">That is not a question about the dashboard data, so no number is shown.</div><div class="ask-sub">Ask about defects, joint inspections or projects, for example “open defects in RO Patna” or “joint inspections in October by RO”.</div></div>`; $('#askOut').prepend(card); return }
   // words the built-in reader did not understand (a contractor name, an unusual condition): it must not
   // quietly drop them and show a number for a wider question, as happened with "agency named G R Infra…"
+  if (!force && A2.S && A2.S.leftover && A2.S.leftover.length && A2.S.leftover.some(w => ASK_CONDITION.test(w))) {
+    const words = [...new Set(A2.S.leftover)].slice(0, 8).map(w => '“' + esc(w) + '”').join(', ');
+    card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">No number is shown: the built-in reader cannot apply ${words}.</div><div class="ask-sub">${why ? esc(why) + '. ' : ''}Those words are a condition, and a number without them would be wrong. ${ASK.svc && ASK.svc.ai && !ASK.svc.demo ? 'Ask again in a moment for an AI answer.' : 'Rephrase the condition (for example “open for more than 180 days”), or start the Ask program for AI answers.'}</div></div>`;
+    $('#askOut').prepend(card); return;
+  }
   if (!force && A2.S && A2.S.leftover && A2.S.leftover.length) {
     const words = [...new Set(A2.S.leftover)].slice(0, 8).map(w => '“' + esc(w) + '”').join(', ');
     card.innerHTML = `<div class="ask-q"><span>You asked</span>${esc(q)}</div><div class="ask-a"><div class="ask-head" style="font-size:20px">No number is shown: the built-in reader does not understand ${words}.</div><div class="ask-sub">${why ? esc(why) + '. ' : ''}${ASK.svc && ASK.svc.ai ? 'Ask again in a moment for an AI answer, or rephrase without those words.' : 'For questions like this (names of contractors, unusual conditions), start the Ask program (start_ask.bat) for AI answers.'}</div><div class="ask-act"><button class="btn" data-force>Show the answer without those words</button></div></div>`;
@@ -438,6 +497,7 @@ function askGoParsed(S, page) {
   refresh(); showPage(page);
   if (page === 'map' && window.MAPAPI && MAPAPI.fit) MAPAPI.fit();
   if (S.time && !dated) toast('Note: the dashboard date filter uses the raised date, so no date was set');
+  if (S.f.age || S.f.late) toast('The dashboard has no age filter: all matching open defects are shown. Sort by age in Defect details.');
 }
 // the view the AI suggested, already checked by the Ask program: names are stored spellings
 function askViewDesc(v) {
@@ -550,6 +610,11 @@ function askClarify(card, q, r, how) {
 // an RO and a PIU (or a state)
 function askBuiltinClarify(q, S) {
   if (!S) return null;
+  if (S.nearAsk) {
+    const { word, qual, cands } = S.nearAsk, re = new RegExp((qual ? '(?:\\b(?:piu|pio|ro|regional office|district|state)\\s+)?' : '') + '\\b' + reEsc(word) + '\\b' + (qual ? '(?:\\s+(?:piu|pio|ro|district|state)\\b)?' : ''), 'i');
+    return { by: 'builtin', message: `“${word}” is not a name in the data. Did you mean:`,
+      options: cands.map(c => ({ question: q.replace(re, ASK_KIND[c.kind][1](c.o.n)), note: ASK_KIND[c.kind][0] + (c.kind === 'district' && c.o.s ? ' in ' + c.o.s : '') })) };
+  }
   const plural = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   const tn = S.f.tenant ? new Set(S.f.tenant.map(o => o.i)) : null;
   const inScope = i => !(S.scope === 'om' && !PROJ.scopeCC[i]) && !(S.scope === 'oth' && PROJ.scopeCC[i]) && !(tn && !tn.has(PROJ.tenant_name.c[i]));

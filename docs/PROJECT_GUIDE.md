@@ -48,6 +48,10 @@ The work was done in this order. Each step builds on the one before.
 | 11. Public repository | Internal names moved to a private configuration file; plain documentation | `config/`, `README.md`, this guide |
 | 12. Chatbot | The Ask page became a chat panel on every page, using the same engine; a batch tester reports which questions are answered | `build/app/chat.js`, `ask_service/test_questions.py` |
 | 13. Did you mean | When a question needs one more detail or the data cannot answer it as asked, the chat asks back with clickable questions taken from the data, instead of answering a different question. NH numbers match exactly (NH 44 is not NH 144). | `clarify()` in `ask_server.py`, `ask_service/clarify_note.md`, `askClarify()` in `ask.js` |
+| 14. Conversation | Follow-up questions ("how many of them are open?", "by PIU") are read with the earlier questions of the chat; one-period answers show the previous period and the change; counts come first | `followup()` in `ask_server.py`, `ask.js` |
+| 15. Names | Every name in a question is looked up in every list (RO, PIU, state, district, corridor, contractor, defect type, asset), however it is written: answered, asked which one, or the closest names offered — never answered as 0 when the name does not exist. Districts are a real column, from each defect's map location | `ask_service/names.py`, `data/defect_districts_000.parquet` (made by `build_data.py`) |
+
+The full list of changes, with dates, is in `docs/CHANGES.md`.
 
 ## 3. How data flows through the system
 
@@ -246,15 +250,16 @@ Each resource is gzip-compressed: `.bin` for http, `.js` (base64) for opening fr
 | `POST /api/feedback` | 👍 / 👎 |
 
 **What happens to a question:**
-0. **Does it fit the data?** Checked by the program, no AI: an NH number with no project in the scope → "did you mean" the closest NH numbers that exist (with project counts); a name that is both an RO and a PIU (Hyderabad, Patna, …) or an RO and a state (Delhi), when the question does not say which → both, with project counts. A saved answer someone marked 👍 for exactly this question still wins.
+0. **Follow-up?** "how many of them are open?", "by PIU", "and in RO Bhopal?" — written out in full with the chat's earlier questions (one short call to the fast model), then handled like any question. The answer shows "Read as: …".
+0b. **Which names, exactly?** Checked by the program against the data, no AI (`names.py`). Every name is looked up in every list, ignoring spaces and small spelling slips. One match → go ahead, and the AI is told its exact column and spelling. The same name in several lists and the question does not say which (Patna: RO, PIU, district) → asked which, with each one's RO or state and size. A name where a place goes that is in no list → "not a name in the data" with the closest names. An NH number with no project → the closest NH numbers. A saved answer someone marked 👍 for exactly this question still wins.
 1. **Saved answer?** Same wording; same meaning (the page's reader turns the question into a fixed form); or the same pattern with another RO / PIU / state / defect type / asset / source name → the saved query runs again (with the new name). No AI call.
 2. **New question → AI provider.** Sent: the question, `table_note.md` (tables, columns, rules, examples), `view_note.md` (how to suggest the dashboard view), `clarify_note.md` (exact NH matching; what the data does not hold, and to offer 2–3 close questions instead of answering a different one), the snapshot date, hints (which column a word was found in). **Never sent:** data rows, results, photos, contractor lists, keys.
 3. **Model.** Simple questions → fast model (Gemini Flash-Lite); percentages, comparisons, negation, several conditions or ambiguous names → stronger model (Gemini Flash). If the first fails, is slow (40 s) or busy, the other is tried once.
-4. **Check.** One statement, SELECT only, no system tables / file readers / settings; row limit and 20 s time limit added. The DuckDB database cannot read files or the network after start.
-5. **Run** on the in-memory tables created by `rules.sql`: `projects`, `defects`, `inspections`, `upc_projects` (NHAI O&M default) and `all_…` versions (every tenant), `snapshot`.
+4. **Check.** One statement, SELECT only, no system tables / file readers / settings; row limit and 20 s time limit added. The DuckDB database cannot read files or the network after start. A query that finds no rows gets one second look by the other model.
+5. **Run** on the in-memory tables created by `rules.sql`: `projects`, `defects`, `inspections`, `upc_projects` (NHAI O&M default) and `all_…` versions (every tenant), `snapshot`. `defects` also has `district_name` / `district_state` when `data/defect_districts_000.parquet` is there.
 6. **Show** the table, the query, CSV export, Show me / Guide me; save the answer for next time. A "did you mean" reply shows the options as buttons; clicking one asks that question.
 
-`view_note.md` and `clarify_note.md` are kept apart from `table_note.md` on purpose: editing `table_note.md` makes every unverified saved answer go back to the AI. Saved queries that matched NH numbers with `LIKE` are not reused (they counted NH 144 as NH 44).
+Editing `table_note.md`, `clarify_note.md` or `rules.sql` makes every unverified saved answer go back to the AI once (answers marked 👍 are kept). Saved queries that matched NH numbers with `LIKE` are not reused (they counted NH 144 as NH 44).
 
 **AI provider APIs** (REST, key from `api/` or environment variable; the provider is recognised from the key):
 
@@ -303,7 +308,7 @@ Models are picked automatically from the key's model list (newest stable Flash-L
 
 **Code**
 10. Edit page code in `build/app/`, never in `dashboard/site/app.js` (it is generated). Then `python build/build_app_js.py`.
-11. After changing `table_note.md`, `view_note.md`, `rules.sql` or `ask_server.py`, run `ask_service/run_checks.bat` — all 21 must pass.
+11. After changing `table_note.md`, `view_note.md`, `clarify_note.md`, `rules.sql`, `names.py` or `ask_server.py`, run `ask_service/run_checks.bat` — all 21 must pass. Test real questions with `test_questions.py --pause=6`.
 12. Test every change, then commit it with a clear message; one change per commit.
 
 **AI provider**

@@ -88,7 +88,9 @@ docs\            this page and the project guide
    cd build
    python build_data.py ..\data enc
    ```
-   It prints whether the exclusion list is applied, then one line per dataset.
+   It prints whether the exclusion list is applied, then one line per dataset. It also writes
+   `data\defect_districts_000.parquet` (the district of each defect, from its map location), which the Ask
+   program uses for district questions — run this step once on every PC, even if you received the built data.
 3. Build the site:
    ```
    python build_site.py enc ..\dashboard\site
@@ -117,7 +119,7 @@ The window shows the data date, the counts and the AI models, then opens `http:/
    Expected last line: `21 of 21 passed.` (or double-click `ask_service\run_checks.bat`).
 5. Test your own questions in bulk: list them in `ask_service\test_questions.txt` (one per line), then
    ```
-   python ask_service\test_questions.py
+   python ask_service\test_questions.py --pause=6
    ```
    Each question is printed as `ok` (answered), `none` (answered, no rows), `ask?` (asked back with "did you mean" options, which are listed) or `FAIL` (not answered, with the reason), and a CSV report is written to `ask_service\test_reports\`. Add `--fresh` to test the AI itself, without saved answers. Check the answers, not only the count: a question the data cannot answer (for example "how many bridges are there on NH 44") should be asked back with close questions, not answered as a different question.
 
@@ -175,7 +177,9 @@ Create `ask_service\config.json` (not committed), for example:
 | "No API key found" / "AI answers are off" | no key file in `api\` and no environment variable | put the key in a text file in `api\`, or set `GEMINI_API_KEY` |
 | "The AI service did not answer" | network blocks Google, or the model is busy | try again; on an office network that blocks it, use another network. Saved answers still work. |
 | The first question, asked the moment the page opened, gets the built-in reader | the page asked before its check for the Ask program finished | ask again a second later |
-| Old or unexpected numbers on `http://localhost:8000` | another copy of the Ask program is still running — Windows lets two copies use port 8000 without an error | close every Ask program window (or end the extra `python.exe` in Task Manager), then start one; or set another `port` in `ask_service\config.json` |
+| "Another Ask program is already running on port 8000" | a copy is still open (another window, or started twice) | close it, or run `taskkill /F /IM python.exe` in Command Prompt, then start one copy |
+| Old answers or messages after an update | a copy started before the update (older versions did not stop a second copy) | the same: end every `python.exe`, start one copy, press Ctrl+F5 |
+| District questions answered "not in the data" | `data\defect_districts_000.parquet` missing | run the data build (step 6B part 2), restart the Ask program |
 | "Could not load the data … not found" | `dashboard\site\data\` missing | build (step 6B) or copy the built data folder |
 | Map is dark / no satellite picture | online map tiles blocked | use the **India** base map (works offline) |
 | Photos say "could not be loaded" | no internet, or no `photo_url_prefix` in the configuration | check the configuration and the connection |

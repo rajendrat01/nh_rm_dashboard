@@ -1,0 +1,12 @@
+{
+  "redshift_database": "<redshift database name>",
+  "redshift_workgroup": "<redshift serverless workgroup name>",
+  "unload_role_name": "<IAM role name used by UNLOAD (IAM_ROLE default)>",
+  "s3_export_prefix": "s3://<bucket>/<path>/",
+  "photo_url_prefix": "https://<photo host>/<path>/",
+  "apply_exclusion_list": false,
+  "excluded_upcs": [
+    "<UPC 1>",
+    "<UPC 2>"
+  ]
+}

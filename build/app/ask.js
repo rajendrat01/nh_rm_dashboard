@@ -470,11 +470,12 @@ function askBuiltin(q, why, force) {
       ${S.notes.length ? `<div class="ask-note">${S.notes.map(esc).join(' · ')}</div>` : ''}
       ${chart}${table}
       <details class="ask-sql"><summary>SQL for the live Redshift connection</summary><pre>${esc(sql)}</pre><button class="ib" data-copy>Copy SQL</button></details>
-      <div class="ask-act">${S.subject === 'defects' ? '<button class="btn pri" data-go>Show these defects</button>' : ''}${trows.length ? '<button class="btn" data-csv>Export CSV</button>' : ''}<span class="ask-ms">Built-in answer${why ? ' (' + esc(why) + ')' : ''} · ${ms} ms</span></div></div>`;
+      <div class="ask-act">${S.subject === 'defects' || S.subject === 'inspections' ? '<button class="btn g-btn" data-guide title="An animated walk to the answer on the dashboard: which filters to set and where">▶ Guide me</button>' : ''}${S.subject === 'defects' ? '<button class="btn pri" data-go>Show these defects</button>' : ''}${trows.length ? '<button class="btn" data-csv>Export CSV</button>' : ''}<span class="ask-ms">Built-in answer${why ? ' (' + esc(why) + ')' : ''} · ${ms} ms</span></div></div>`;
   $('#askOut').prepend(card); askRemember(q);        // built-in answers can be followed up too
   card.querySelector('[data-copy]').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(sql); toast('SQL copied') };
   const csv = card.querySelector('[data-csv]'); if (csv) csv.onclick = () => csvDownload(`ask_${stamp()}.csv`, cols, trows);
   const go = card.querySelector('[data-go]'); if (go) go.onclick = () => askGoParsed(S, 'defects');
+  const gd = card.querySelector('[data-guide]'); if (gd) gd.onclick = () => { const pg = S.subject === 'inspections' ? 'inspections' : 'defects'; guideRun(askViewFromParsed(S, pg), { builtin: true, as_of: dstr(TODAY), head: card.querySelector('.ask-head').textContent }, card) };
   $('#askQ').select();
 }
 
@@ -498,6 +499,20 @@ function askGoParsed(S, page) {
   if (page === 'map' && window.MAPAPI && MAPAPI.fit) MAPAPI.fit();
   if (S.time && !dated) toast('Note: the dashboard date filter uses the raised date, so no date was set');
   if (S.f.age || S.f.late) toast('The dashboard has no age filter: all matching open defects are shown. Sort by age in Defect details.');
+}
+// v5: the built-in reader's understanding as a "view" (stored names), so Guide me can walk it like an AI answer
+function askViewFromParsed(S, page) {
+  const nm = (col, o) => PROJ[col].v[o.i], dn = (d, o) => M.dicts[d][o.i];
+  const filters = {
+    tenant: (S.f.tenant || []).map(o => nm('tenant_name', o)), ro: (S.f.ro || []).map(o => nm('ro_name', o)), state: (S.f.state || []).map(o => nm('state_name', o)),
+    piu: (S.f.piu || []).map(o => nm('piu_name', o)), type: (S.f.type || []).map(o => dn('t1', o)), src: (S.f.src || []).map(o => dn('so', o)), asset: (S.f.asset || []).map(o => dn('as', o)),
+    nh: (S.f.nh || []).flatMap(n => PROJ.nhAll.filter(t => nhNorm(t) === n)),
+  };
+  const v = { page, scope: S.scope, filters, all_tenants: !filters.tenant.length };
+  if (S.f.status && S.measure !== 'pct') v.status = S.f.status; if (S.f.bk) v.atr = S.f.bk; if (S.f.crit) v.critical = true;
+  const dated = S.time && (page === 'inspections' ? S.subject === 'inspections' : S.dateField === 'rd');
+  if (dated) { v.from = diso(S.time.d0); v.to = diso(S.time.d1) }
+  return v;
 }
 // the view the AI suggested, already checked by the Ask program: names are stored spellings
 function askViewDesc(v) {

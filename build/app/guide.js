@@ -339,10 +339,15 @@ async function guideRun(v, r, card) {
     const did = [`Read your question`];
     const f = v.filters || {};
     for (const k in GFLT) if (f[k] && f[k].length) did.push(`Matched “${esc(f[k].map(s => String(s).trim().replace(/^RO-/, 'RO ')).join(', '))}” as ${GFLT[k] === 'PIU' ? 'a PIU' : GFLT[k].toLowerCase()} in the data`);
+    if (r.builtin) {   // v5: answers from the built-in reader (AI busy or off) can be guided too
+      did.push('Understood it with the built-in reader — no AI needed');
+      did.push(`Counted it on the dashboard data of ${esc(r.as_of)}: <b>${esc(r.head || '')}</b>`);
+    } else {
     did.push(r.saved ? 'Reused a saved query (already checked)' : `Gemini wrote one query <span class="g-dim">(${esc(String(r.model || '').replace(/^gemini · /, ''))})</span>`);
     did.push('Safety check passed: one read-only SELECT');
-    const one = r.rows && r.rows.length === 1 && r.columns.length === 1 && typeof r.rows[0][0] === 'number';
-    did.push(one ? `Ran it on the data of ${esc(r.as_of)}: <b class="g-count" data-n="${r.rows[0][0]}">0</b>` : `Ran it on the data of ${esc(r.as_of)}: ${fmt((r.rows || []).length)} row${(r.rows || []).length === 1 ? '' : 's'}`);
+    }
+    const one = !r.builtin && r.rows && r.rows.length === 1 && r.columns.length === 1 && typeof r.rows[0][0] === 'number';
+    if (!r.builtin) did.push(one ? `Ran it on the data of ${esc(r.as_of)}: <b class="g-count" data-n="${r.rows[0][0]}">0</b>` : `Ran it on the data of ${esc(r.as_of)}: ${fmt((r.rows || []).length)} row${(r.rows || []).length === 1 ? '' : 's'}`);
     const head = card.querySelector('.ask-head') || card;
     await gGo(tok, head, `<div class="g-title">What I did</div><ol class="g-did">${did.map(d => `<li>${d}</li>`).join('')}</ol>`, 150, 12, "Here's how I found it.");
     const lis = g.querySelectorAll('.g-did li');

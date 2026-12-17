@@ -143,7 +143,7 @@ const DDIMS = [  // defect-level dimensions
   { k: 'type', label: 'Defect type', dict: 't1' },
   { k: 'asset', label: 'Asset', dict: 'as' },
 ];
-const F = { scope: 'om', rule: 'cc', status: null, bk: new Set(), crit: false, d0: null, d1: null, validSrc: true };
+const F = { scope: 'om', rule: 'cc', status: null, bk: new Set(), crit: false, d0: null, d1: null, validSrc: true, mon: new Set() };   // v5: mon = chosen months (month index), any combination
 for (const d of DIMS) F[d.k] = new Set();
 for (const d of DDIMS) F[d.k] = new Set();
 
@@ -154,7 +154,7 @@ function onChange(fn) { listeners.push(fn) }
 
 function setDefaultFilters() {
   for (const d of DIMS) F[d.k].clear(); for (const d of DDIMS) F[d.k].clear();
-  F.status = null; F.bk.clear(); F.crit = false; F.d0 = F.d1 = null; F.validSrc = true; F.rule = 'cc';
+  F.status = null; F.bk.clear(); F.crit = false; F.d0 = F.d1 = null; F.mon.clear(); F.validSrc = true; F.rule = 'cc';
   const nhai = PROJ.tenant_name.v.indexOf('NHAI'); if (nhai > 0) F.tenant.add(nhai);
 }
 
@@ -176,7 +176,7 @@ function computeMasks() {
   }
   DM = new Uint8Array(N); NDM = 0;
   const src = F.src.size ? F.src : null, ty = F.type.size ? F.type : null, as = F.asset.size ? F.asset : null, bk = F.bk.size ? F.bk : null;
-  const d0 = F.d0 == null ? -1 : F.d0, d1 = F.d1 == null ? 1e9 : F.d1, st = F.status;
+  const d0 = F.d0 == null ? -1 : F.d0, d1 = F.d1 == null ? 1e9 : F.d1, st = F.status, mon = F.mon.size ? F.mon : null;
   for (let i = 0; i < N; i++) {
     const p = DF.p[i]; if (p === 65535 || !PM[p]) continue;
     if (F.validSrc && !DF.sf[i]) continue;
@@ -186,6 +186,7 @@ function computeMasks() {
     if (bk && !bk.has(DF.bk[i])) continue;
     if (F.crit && !DF.cr[i]) continue;
     const r = DF.rd[i]; if (r < d0 || r > d1) continue;
+    if (mon && !mon.has(MOD[r])) continue;
     if (st) {
       const open = DF.st[i] === 0;
       if (st === 'open' && !open) continue;
@@ -201,6 +202,7 @@ function computeMasks() {
     const p = I.p[j]; if (p < 0 || !PM[p]) continue;
     const c = I.cd[j];
     if ((F.d0 != null || F.d1 != null) && (c === NULLDAY || c < d0 || c > d1)) continue;
+    if (mon && (c === NULLDAY || !mon.has(MOD[c]))) continue;
     IM[j] = 1;
   }
 }

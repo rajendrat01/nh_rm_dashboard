@@ -143,7 +143,7 @@ const DDIMS = [  // defect-level dimensions
   { k: 'type', label: 'Defect type', dict: 't1' },
   { k: 'asset', label: 'Asset', dict: 'as' },
 ];
-const F = { scope: 'om', rule: 'cc', status: null, bk: new Set(), crit: false, d0: null, d1: null, validSrc: true };
+const F = { scope: 'om', rule: 'cc', status: null, bk: new Set(), crit: false, d0: null, d1: null, validSrc: true, mon: new Set() };   // v5: mon = chosen months (month index), any combination
 for (const d of DIMS) F[d.k] = new Set();
 for (const d of DDIMS) F[d.k] = new Set();
 
@@ -154,7 +154,7 @@ function onChange(fn) { listeners.push(fn) }
 
 function setDefaultFilters() {
   for (const d of DIMS) F[d.k].clear(); for (const d of DDIMS) F[d.k].clear();
-  F.status = null; F.bk.clear(); F.crit = false; F.d0 = F.d1 = null; F.validSrc = true; F.rule = 'cc';
+  F.status = null; F.bk.clear(); F.crit = false; F.d0 = F.d1 = null; F.mon.clear(); F.validSrc = true; F.rule = 'cc';
   const nhai = PROJ.tenant_name.v.indexOf('NHAI'); if (nhai > 0) F.tenant.add(nhai);
 }
 
@@ -176,7 +176,7 @@ function computeMasks() {
   }
   DM = new Uint8Array(N); NDM = 0;
   const src = F.src.size ? F.src : null, ty = F.type.size ? F.type : null, as = F.asset.size ? F.asset : null, bk = F.bk.size ? F.bk : null;
-  const d0 = F.d0 == null ? -1 : F.d0, d1 = F.d1 == null ? 1e9 : F.d1, st = F.status;
+  const d0 = F.d0 == null ? -1 : F.d0, d1 = F.d1 == null ? 1e9 : F.d1, st = F.status, mon = F.mon.size ? F.mon : null;
   for (let i = 0; i < N; i++) {
     const p = DF.p[i]; if (p === 65535 || !PM[p]) continue;
     if (F.validSrc && !DF.sf[i]) continue;
@@ -186,6 +186,7 @@ function computeMasks() {
     if (bk && !bk.has(DF.bk[i])) continue;
     if (F.crit && !DF.cr[i]) continue;
     const r = DF.rd[i]; if (r < d0 || r > d1) continue;
+    if (mon && !mon.has(MOD[r])) continue;
     if (st) {
       const open = DF.st[i] === 0;
       if (st === 'open' && !open) continue;
@@ -201,6 +202,7 @@ function computeMasks() {
     const p = I.p[j]; if (p < 0 || !PM[p]) continue;
     const c = I.cd[j];
     if ((F.d0 != null || F.d1 != null) && (c === NULLDAY || c < d0 || c > d1)) continue;
+    if (mon && (c === NULLDAY || !mon.has(MOD[c]))) continue;
     IM[j] = 1;
   }
 }
@@ -348,6 +350,7 @@ function renderChips() {
   if (F.bk.size) chips.push(['ATR stage', [...F.bk].map(b => BK[b]).join(', '), () => F.bk.clear()]);
   if (F.crit) chips.push(['Critical', 'only critical', () => F.crit = false]);
   if (F.d0 != null || F.d1 != null) chips.push(['Raised', `${F.d0 != null ? dstr(F.d0) : 'start'} → ${F.d1 != null ? dstr(F.d1) : 'today'}`, () => { F.d0 = F.d1 = null }]);
+  if (F.mon.size) { const ms = [...F.mon].sort((a, b) => b - a).map(m => monLabel(m)); chips.push(['Month', ms.length > 3 ? ms.slice(0, 3).join(', ') + ` +${ms.length - 3}` : ms.join(', '), () => F.mon.clear()]) }
   if (!F.validSrc) chips.push(['Source rule', 'all defects (incl. invalid source)', () => F.validSrc = true]);
   if (F.rule === 'pcc') chips.push(['O&M rule', "incl. 'PCC Issued, CC Pending'", () => F.rule = 'cc']);
   fb.innerHTML = `<button class="fbtn" id="fOpen"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>More filters</button>` +
@@ -1326,6 +1329,8 @@ const DCOLS = [
   // v5: same column order and names as the Power BI "Defects Details" table, then the extra v4 columns
   ['id', 'Defect ID', i => fmt(DF.id[i]).replace(/,/g, ''), i => DF.id[i], null, 1],
   ['code', 'Defect Code', i => `<b>${esc(DF.code[i])}</b>`, i => DF.code[i], i => DF.code[i]],
+  ['img', 'Defect Image', null, null, null],
+  ['aimg', 'ATR Image', null, null, null],
   ['ro', 'RO', i => esc(pj(i, p => PROJ.roName(p).replace('RO-', ''))), i => pj(i, p => PROJ.roName(p)), i => pj(i, p => PROJ.roName(p))],
   ['piu', 'PIU', i => esc(pj(i, p => PROJ.piuName(p))), i => pj(i, p => PROJ.piuName(p)), i => pj(i, p => PROJ.piuName(p))],
   ['state', 'State', i => esc(pj(i, p => PROJ.state_name.v[PROJ.state_name.c[p]])), i => pj(i, p => PROJ.state_name.v[PROJ.state_name.c[p]]), i => pj(i, p => PROJ.state_name.v[PROJ.state_name.c[p]])],
@@ -1342,8 +1347,6 @@ const DCOLS = [
   ['t1', 'Defect Type', i => esc(dname('t1', i)), i => dname('t1', i), i => dname('t1', i)],
   ['so', 'Source', i => esc(dname('so', i)), i => dname('so', i), i => dname('so', i)],
   ['as', 'Asset Name', i => esc(dname('as', i)), i => dname('as', i), i => dname('as', i)],
-  ['img', 'Defect Image', null, null, null],
-  ['aimg', 'ATR Image', null, null, null],
   ['dd', 'Due Date', i => dstr(DF.dd[i]), i => DF.dd[i], i => diso(DF.dd[i]), 1],
   ['due', 'Timeline', i => { const t = dueText(i); return DF.st[i] === 0 && DF.od[i] ? `<span style="color:var(--crit)">${t}</span>` : t }, i => DF.st[i] ? 1e6 : (DF.dd[i] === NULLDAY ? 1e5 : DF.dd[i] - TODAY), i => dueText(i)],
   ['cr', 'Critical', i => DF.cr[i] ? '<span class="badge crit">Critical</span>' : '', i => DF.cr[i], i => DF.cr[i] ? 'Yes' : 'No'],
@@ -1373,15 +1376,16 @@ function ddRender() {
   const R = DD.rows, n = R.length, pages = Math.max(1, Math.ceil(n / DD.size)); if (DD.page >= pages) DD.page = pages - 1;
   const from = DD.page * DD.size, to = Math.min(n, from + DD.size);
   const cols = DCOLS.filter(c => DD.img || (c[0] !== 'img' && c[0] !== 'aimg'));
-  const thumb = (u, lab) => u ? `<img class="thumb" src="${esc(u)}" alt="${lab}" loading="lazy" onerror="this.outerHTML='<span class=noimg>n/a</span>'">` : '<span class="noimg">–</span>';
+  const thumb = (u, lab, i) => u ? `<img class="thumb ph" data-ph="${i}" src="${esc(u)}" alt="${lab} photo" title="Click to view full size and download" loading="lazy" onerror="this.outerHTML='<span class=noimg>n/a</span>'">` : '<span class="noimg">No photo</span>';
   let h = `<table class="dt"><thead><tr>${cols.map(c => `<th class="${c[5] ? 'n' : ''} ${DD.sort.k === c[0] ? 'sorted' : ''}" data-k="${c[0]}" ${c[3] ? '' : 'style="cursor:default"'}>${c[1]}${c[3] ? `<span class="ar">${DD.sort.k === c[0] ? (DD.sort.d > 0 ? '▲' : '▼') : '↕'}</span>` : ''}</th>`).join('')}</tr></thead><tbody>`;
   for (let j = from; j < to; j++) {
     const i = R[j];
-    h += `<tr class="click" data-i="${i}">${cols.map(c => c[0] === 'img' ? `<td>${thumb(defImg(i), 'Defect')}</td>` : c[0] === 'aimg' ? `<td>${DF.st[i] || DF.bk[i] > 1 ? thumb(atrImg(i), 'ATR') : '<span class="noimg">–</span>'}</td>` : `<td class="${c[5] ? 'n' : ''}">${c[2](i)}</td>`).join('')}</tr>`;
+    h += `<tr class="click" data-i="${i}">${cols.map(c => c[0] === 'img' ? `<td class="phc">${thumb(defImg(i), 'Defect', i)}</td>` : c[0] === 'aimg' ? `<td class="phc">${DF.st[i] || DF.bk[i] > 1 ? thumb(atrImg(i), 'ATR', i) : '<span class="noimg">Not yet</span>'}</td>` : `<td class="${c[5] ? 'n' : ''}">${c[2](i)}</td>`).join('')}</tr>`;
   }
   h += '</tbody></table>';
   $('#dd-table').innerHTML = n ? h : '<div class="empty">No defects match.</div>';
   $('#dd-table').querySelectorAll('tr[data-i]').forEach(tr => tr.onclick = () => openDefect(+tr.dataset.i));
+  $('#dd-table').querySelectorAll('img.ph').forEach(im => im.onclick = e => { e.stopPropagation(); pbPhoto(+im.dataset.ph) });
   $('#dd-table').querySelectorAll('th[data-k]').forEach(th => { const c = DCOLS.find(x => x[0] === th.dataset.k); if (!c[3]) return; th.onclick = () => { const k = th.dataset.k; if (DD.sort.k === k) DD.sort.d *= -1; else DD.sort = { k, d: c[5] ? -1 : 1 }; ddRows(); ddRender() } });
   $('#dd-pager').innerHTML = `<span>Rows ${fmt(n ? from + 1 : 0)}–${fmt(to)} of <b style="color:var(--ink)">${fmt(n)}</b></span>
     <select id="dd-size">${[25, 50, 100, 200].map(s => `<option ${s === DD.size ? 'selected' : ''}>${s}</option>`).join('')}</select>
@@ -2762,6 +2766,11 @@ const SLICERS = [   // sp = width in a 34-column grid (Power BI layout: 2 rows, 
   { k: 'bk', l: 'ATR Status', sp: 5 }, { k: 'status', l: 'Defect Status', sp: 4, one: true }, { k: 'tenant', l: 'Tenant Name', sp: 3 },
   { k: 'scope', l: 'Project Stage', sp: 3, one: true },
 ];
+const PB_MON = { k: 'mon', l: 'Month' };   // the one month filter on the detail pages: pick any months, or whole years
+const pbSlicer = k => k === 'mon' ? PB_MON : SLICERS.find(x => x.k === k);
+const PB_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monFull = m => PB_MONTHS[m % 12] + ' ' + (2020 + Math.floor(m / 12));
+function monRange() { const m1 = monIx(TODAY), m0 = Math.max(monIx(PB.rd0), (2022 - 2020) * 12); return [m0, m1] }
 const pbDim = k => DIMS.find(d => d.k === k) || DDIMS.find(d => d.k === k);
 
 /* ------------------------- slicer options ------------------------- */
@@ -2771,6 +2780,7 @@ function pbOptions(s) {
   if (k === 'status') return PB_STATUS.map(([v, l]) => [v, l]);
   if (k === 'scope') return PB_STAGE.map(([v, l]) => [v, l]);
   if (k === 'bk') return [1, 2, 3, 0].map(v => [v, PB_ATR[v]]);
+  if (k === 'mon') { const [m0, m1] = monRange(), o = []; for (let y = 2020 + Math.floor(m1 / 12); y >= 2020 + Math.floor(m0 / 12); y--) { o.push(['y' + y, 'Whole year ' + y, 'yr']); for (let m = Math.min(m1, (y - 2020) * 12 + 11); m >= Math.max(m0, (y - 2020) * 12); m--) o.push([m, monFull(m)]) } return o }
   if (k === 'src' || k === 'type') {
     if (!PB_DICTN) {
       PB_DICTN = {};
@@ -2789,11 +2799,13 @@ function pbOptions(s) {
 function pbSel(k) {   // selected values as a Set-like list
   if (k === 'status') return F.status ? [F.status] : [];
   if (k === 'scope') return [F.scope];
+  if (k === 'mon') { const [m0, m1] = monRange(), out = [...F.mon]; for (let y = 2020 + Math.floor(m0 / 12); y <= 2020 + Math.floor(m1 / 12); y++) { let all = true; for (let m = Math.max(m0, (y - 2020) * 12); m <= Math.min(m1, (y - 2020) * 12 + 11); m++) if (!F.mon.has(m)) { all = false; break } if (all) out.push('y' + y) } return out }
   return [...F[k]];
 }
 function pbText(s) {
   const sel = pbSel(s.k);
   if (s.k === 'scope') return (PB_STAGE.find(x => x[0] === F.scope) || [, 'All'])[1];
+  if (s.k === 'mon') { const n = F.mon.size; return !n ? 'All months' : n === 1 ? monFull([...F.mon][0]) : n + ' months selected' }
   if (!sel.length) return 'All';
   if (sel.length > 1) return 'Multiple selections';
   const v = sel[0];
@@ -2807,6 +2819,10 @@ function pbText(s) {
 function pbToggle(k, v) {
   if (k === 'status') F.status = F.status === v || !v ? null : v;
   else if (k === 'scope') { F.scope = v; $$('#scopeSeg button').forEach(x => x.classList.toggle('on', x.dataset.v === F.scope)) }
+  else if (k === 'mon' && typeof v === 'string') {   // whole year: add all its months, or take them all off
+    const y = +v.slice(1), [m0, m1] = monRange(), ms = []; for (let m = Math.max(m0, (y - 2020) * 12); m <= Math.min(m1, (y - 2020) * 12 + 11); m++) ms.push(m);
+    const all = ms.every(m => F.mon.has(m)); ms.forEach(m => all ? F.mon.delete(m) : F.mon.add(m));
+  }
   else { const S = F[k]; S.has(v) ? S.delete(v) : S.add(v) }
   refresh();
 }
@@ -2836,21 +2852,21 @@ function renderFbar() {
   if (PB.drop) pbOpen(PB.drop, true);
   renderChips();
   if (!$('#pbRef').textContent) $('#pbRef').textContent = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(ASOF).replace(/ /g, '-');
-  pbYM();
+  pbMon();
 }
-function pbClose() { PB.drop = null; const d = $('#pbDrop'); if (d) d.remove(); $$('#pbSlicers .pbdd').forEach(b => b.classList.remove('open')) }
+function pbClose() { PB.drop = null; const d = $('#pbDrop'); if (d) d.remove(); $$('.pbdd').forEach(b => b.classList.remove('open')) }
 function pbOpen(k, keep) {
-  const s = SLICERS.find(x => x.k === k), anchor = $(`#pbSlicers .pbdd[data-k="${k}"]`); if (!s || !anchor) return;
+  const s = pbSlicer(k), anchor = k === 'mon' ? $('.page.on .pbmon .pbdd') : $(`#pbSlicers .pbdd[data-k="${k}"]`); if (!s || !anchor) return;
   let d = $('#pbDrop'); const q = keep && d ? (d.querySelector('input.q') || {}).value || '' : '', st = keep && d ? (d.querySelector('.pbopts') || {}).scrollTop || 0 : 0;
   if (!d) { d = document.createElement('div'); d.id = 'pbDrop'; d.onclick = e => e.stopPropagation(); document.body.appendChild(d) }
-  PB.drop = k; $$('#pbSlicers .pbdd').forEach(b => b.classList.toggle('open', b === anchor));
+  PB.drop = k; $$('.pbdd').forEach(b => b.classList.toggle('open', b === anchor));
   const opts = pbOptions(s), sel = new Set(pbSel(k).map(String)), one = s.one || k === 'scope';
   const MAX = 600;
   const draw = () => {
     const ql = (d.querySelector('input.q') || { value: q }).value.toLowerCase();
     const list = opts.filter(o => !ql || String(o[1]).toLowerCase().includes(ql) || String(o[0]).toLowerCase() === ql);
     d.querySelector('.pbopts').innerHTML = (one ? '' : `<label class="all"><input type="checkbox" data-v="__all" ${sel.size ? '' : 'checked'}><span>Select all</span></label>`) +
-      list.slice(0, MAX).map(o => `<label><input type="${one ? 'radio' : 'checkbox'}" name="pbr" data-v="${esc(String(o[0]))}" ${sel.has(String(o[0])) ? 'checked' : ''}><span title="${esc(o[1])}">${esc(o[1])}</span></label>`).join('') +
+      list.slice(0, MAX).map(o => `<label class="${o[2] === 'yr' ? 'yr' : ''}"><input type="${one ? 'radio' : 'checkbox'}" name="pbr" data-v="${esc(String(o[0]))}" ${sel.has(String(o[0])) ? 'checked' : ''}><span title="${esc(o[1])}">${esc(o[1])}</span></label>`).join('') +
       (list.length > MAX ? `<div class="more">${fmt(list.length - MAX)} more — type to search</div>` : list.length ? '' : '<div class="more">No match</div>');
     d.querySelectorAll('.pbopts input').forEach(inp => inp.onchange = () => {
       const v = inp.dataset.v;
@@ -2863,39 +2879,21 @@ function pbOpen(k, keep) {
   d.innerHTML = `${opts.length > 8 ? `<input class="q" placeholder="Search" autocomplete="off">` : ''}<div class="pbopts"></div>`;
   const qi = d.querySelector('input.q'); if (qi) { qi.value = q; qi.oninput = draw }
   draw(); d.querySelector('.pbopts').scrollTop = st;
-  const r = anchor.getBoundingClientRect(), w = Math.max(r.width, 260);
+  const r = anchor.getBoundingClientRect(), w = Math.max(r.width, 280);
   d.style.left = Math.min(r.left + scrollX, scrollX + innerWidth - w - 10) + 'px'; d.style.top = (r.bottom + scrollY + 2) + 'px'; d.style.width = w + 'px';
   if (qi && !keep) qi.focus();
 }
 document.addEventListener('click', () => { if (PB.drop) pbClose() });
 addEventListener('resize', () => { if (PB.drop) pbClose() });
 
-/* ------------------------- year / month tiles (detail pages) ------------------------- */
-function pbYM() {
-  const m1 = monIx(TODAY), y1 = 2020 + Math.floor(m1 / 12), y0 = Math.max(2022, 2020 + Math.floor(monIx(PB.rd0) / 12));
-  const ys = (y) => monStart((y - 2020) * 12), ye = (y) => monStart((y - 2020) * 12 + 12) - 1;
-  // what is selected now: a whole year, or one month of a year
-  let selY = null, selM = null;
-  if (F.d0 != null) {
-    const mm = monIx(F.d0), y = 2020 + Math.floor(mm / 12), d1 = F.d1 == null ? TODAY : F.d1;
-    if (F.d0 === ys(y) && (d1 === ye(y) || (y === y1 && F.d1 == null))) selY = y;
-    else if (F.d0 === monStart(mm) && (d1 === monStart(mm + 1) - 1 || (mm === m1 && F.d1 == null))) { selY = y; selM = mm % 12 }
-  }
-  const MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  $$('.pbym').forEach(el => {
-    let h = `<div class="cap">${esc(el.dataset.cap)}</div><div class="yrs">`;
-    for (let y = y0; y <= y1; y++) h += `<button data-y="${y}" class="${selY === y ? 'on' : ''}">${y}</button>`;
-    h += `</div><div class="mos"><button data-m="all" class="sa ${selY != null && selM == null ? 'on' : ''}">Select all</button>`;
-    const yy = selY != null ? selY : y1;
-    MN.forEach((n, i) => { const off = (yy - 2020) * 12 + i > m1; h += `<button data-m="${i}" class="${selM === i ? 'on' : ''}" ${off ? 'disabled' : ''}>${n}</button>` });
-    el.innerHTML = h + '</div>';
-    el.querySelectorAll('[data-y]').forEach(b => b.onclick = () => { const y = +b.dataset.y; if (selY === y && selM == null) { F.d0 = F.d1 = null } else { F.d0 = ys(y); F.d1 = y === y1 ? null : ye(y) } refresh() });
-    el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
-      if (b.dataset.m === 'all') { if (selY != null && selM == null) F.d0 = F.d1 = null; else { F.d0 = ys(yy); F.d1 = yy === y1 ? null : ye(yy) } refresh(); return }
-      const mm = (yy - 2020) * 12 + (+b.dataset.m);
-      if (selM === +b.dataset.m) { F.d0 = ys(yy); F.d1 = yy === y1 ? null : ye(yy) } else { F.d0 = monStart(mm); F.d1 = mm === m1 ? null : monStart(mm + 1) - 1 }
-      refresh();
-    });
+/* ------------------------- month filter on the detail pages (any months at once) ------------------------- */
+function pbMon() {
+  const t = pbText(PB_MON), on = F.mon.size > 0;
+  $$('.pbmon').forEach(el => {
+    el.innerHTML = `<div class="pbsl"><label>${esc(el.dataset.cap)}</label><button class="pbdd ${on ? 'on' : ''}" data-k="mon" title="${esc(t)}"><span>${esc(t)}</span><i></i></button></div>
+      <div class="pbmq">${[['3', 'Last 3 months'], ['6', 'Last 6 months'], ['12', 'Last 12 months'], ['', 'All months']].map(([v, l]) => `<button data-mq="${v}">${l}</button>`).join('')}</div>`;
+    el.querySelector('.pbdd').onclick = e => { e.stopPropagation(); PB.drop === 'mon' ? pbClose() : pbOpen('mon') };
+    el.querySelectorAll('[data-mq]').forEach(b => b.onclick = () => { F.mon.clear(); const n = +b.dataset.mq, m1 = monIx(TODAY); for (let m = m1 - n + 1; n && m <= m1; m++) F.mon.add(m); pbClose(); refresh() });
   });
 }
 
@@ -2985,8 +2983,8 @@ function pbGroupBars(items, names, h, rot) {
 function pbWireBars(el, fns, tips) { el.querySelectorAll('.col').forEach(c => { const i = +c.dataset.i; if (fns[i]) { c.classList.add('go'); c.onclick = fns[i] } if (tips && tips[i]) hoverable(c, tips[i]) }) }
 function pbCharts(S) {
   // defect types: the most frequent types in the selection (all statuses), like the report
-  const ty = [...S.type].map((v, i) => [i, v]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  $('#pbTypes').innerHTML = ty.length ? pbBars(ty.map(([i, v]) => ({ l: (M.dicts.t1[i] || '(not set)').trim(), v, c: '#118DFF', on: F.type.has(i) })), 250) + `<div class="pbnote">Top ${ty.length} defect types by number of defects · click a bar to filter</div>` : '<div class="empty">No defects.</div>';
+  const ty = [...S.type].map((v, i) => [i, v]).filter(x => x[1] > 0 && !/^(others?|\(not set\)|)$/i.test((M.dicts.t1[x[0]] || '').trim())).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  $('#pbTypes').innerHTML = ty.length ? pbBars(ty.map(([i, v]) => ({ l: (M.dicts.t1[i] || '(not set)').trim(), v, c: '#118DFF', on: F.type.has(i) })), 250) + `<div class="pbnote">Top ${ty.length} defect types by number of defects ("Other" left out) · click a bar to filter</div>` : '<div class="empty">No defects.</div>';
   pbWireBars($('#pbTypes'), ty.map(([i]) => () => toggleIn(F.type, i)), ty.map(([i, v]) => () => `<div class="tt">${esc(M.dicts.t1[i])}</div>${row('Defects', fmt(v))}${row('Share', pc(v / A.total, 1))}`));
   // status of open defects by ATR stage
   const st = [[1, '#118DFF'], [2, '#50005C'], [3, '#D64550']];
@@ -3042,6 +3040,22 @@ $$('#pbView button').forEach(b => b.onclick = () => { PB.view = b.dataset.v; $$(
 $$('#pbJiView button').forEach(b => b.onclick = () => { PB.ji = b.dataset.v; $$('#pbJiView button').forEach(x => x.classList.toggle('on', x === b)); pbJi(pbStats()) });
 document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g && PAGES[g.dataset.go]) { showPage(g.dataset.go); scrollTo({ top: 0, behavior: 'smooth' }) } });
 registerPage('dash', renderDash);
+
+/* ------------------------- photo viewer: defect + repair (ATR) photo, full size, with download ------------------------- */
+function pbPhoto(i) {
+  let v = $('#pbPh'); if (!v) { v = document.createElement('div'); v.id = 'pbPh'; document.body.appendChild(v); addEventListener('keydown', e => { if (e.key === 'Escape') v.classList.remove('on') }) }
+  const p = DF.p[i], name = DF.code[i].replace(/[\/\\]/g, '-');
+  const one = (u, cap, fn) => `<figure><figcaption>${cap}</figcaption>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${cap}"></a>
+      <div class="acts"><a class="btn pri" href="${esc(u)}" download="${esc(fn)}" target="_blank" rel="noopener">Download</a><a class="btn" href="${esc(u)}" target="_blank" rel="noopener">Open full size ↗</a></div>` : '<div class="na">No photo on record</div>'}</figure>`;
+  const ext = u => (u && (u.match(/\.(png|jpe?g|webp)(\?|$)/i) || [])[1]) || 'jpg';
+  const du = defImg(i), au = DF.st[i] || DF.bk[i] > 1 ? atrImg(i) : null;
+  v.innerHTML = `<div class="box"><header><div><b>${esc(DF.code[i])}</b><span>${esc((M.dicts.t1[DF.t1[i]] || '').trim())} · ${p !== 65535 ? esc(PROJ.roName(p)) + ' · ' + esc(PROJ.piuName(p)) + ' · ' : ''}raised ${dstr(DF.rd[i])} · ${DF.st[i] ? 'Closed' : DF.od[i] ? 'Open & delayed' : 'Open'}</span></div><button class="ib" id="pbPhX" aria-label="Close">✕</button></header>
+    <div class="two">${one(du, 'Defect photo', name + '_defect.' + ext(du))}${one(au, 'Repair photo (ATR)', name + '_ATR.' + ext(au))}</div>
+    <div class="hint">If Download opens the photo instead of saving it, right-click the photo and choose “Save image as…”. Export CSV on this page lists every photo link.</div></div>`;
+  v.classList.add('on');
+  v.onclick = e => { if (e.target === v) v.classList.remove('on') };
+  $('#pbPhX').onclick = () => v.classList.remove('on');
+}
 
 /* =====================================================================
    Projects: benchmark, defects-not-started, eligibility reasons, register

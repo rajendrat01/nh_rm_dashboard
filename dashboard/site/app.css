@@ -958,3 +958,71 @@ table.dt tbody tr:nth-child(even) td{background:#f7f7f7}
 table.dt tfoot td{background:var(--pb-th);color:#fff}
 .card,.tblwrap{border-radius:2px}
 @media (max-width:1200px){.pbgrid{grid-template-columns:repeat(17,minmax(0,1fr))}.pbsl{grid-column:span 4!important}.pbdate{grid-row:auto}.pbtitle{font-size:22px}.pbg2{grid-template-columns:1fr}.pbkpis .r1,.pbkpis .r2{grid-template-columns:repeat(3,1fr)}}
+
+/* ---------- month filter on the detail pages ---------- */
+.pbmon{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.pbmon .pbsl{width:300px}
+.pbmq{display:flex;gap:4px;flex-wrap:wrap}
+.pbmq button{border:1px solid #9aa3ad;background:#fff;padding:5px 10px;cursor:pointer;font-size:13px}
+.pbmq button:hover{background:var(--pb-navy);color:#fff}
+.pbopts label.yr{font-weight:700;background:#f4f6f9;border-top:1px solid #e3e6ea}
+.pbtop{align-items:flex-end}
+/* ---------- defect photos in every row ---------- */
+.thumb{width:72px;height:54px;border-radius:3px;cursor:zoom-in}
+.thumb:hover{outline:2px solid var(--pb-navy)}
+.noimg{width:72px;height:54px;border-radius:3px;font-size:11px;text-align:center;line-height:1.2}
+table.dt td.phc{padding:4px 6px}
+#pbPh{position:fixed;inset:0;z-index:120;background:rgba(10,20,35,.72);display:none;align-items:center;justify-content:center;padding:24px}
+#pbPh.on{display:flex}
+#pbPh .box{background:#fff;max-width:1200px;width:100%;max-height:94vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+#pbPh header{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--pb-navy);color:#fff;padding:10px 16px}
+#pbPh header b{font-size:18px;display:block}#pbPh header span{font-size:14px;opacity:.9}
+#pbPh header .ib{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
+#pbPh .two{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px}
+#pbPh figure{margin:0}
+#pbPh figcaption{font-weight:700;font-size:15px;margin-bottom:6px}
+#pbPh img{width:100%;max-height:62vh;object-fit:contain;background:#f2f2f2;border:1px solid #c8ced6;display:block}
+#pbPh .na{height:260px;display:grid;place-items:center;background:#f2f2f2;color:var(--muted);font-size:15px}
+#pbPh .acts{display:flex;gap:8px;margin-top:8px}
+#pbPh .acts .btn{text-decoration:none;font-size:14px;padding:7px 14px}
+#pbPh .acts .btn.pri{background:var(--pb-navy);border-color:var(--pb-navy);color:#fff}
+#pbPh .hint{color:var(--muted);font-size:13px;padding:0 16px 14px}
+@media (max-width:800px){#pbPh .two{grid-template-columns:1fr}}
+
+/* ---------- larger text everywhere (easier to read on screen and projector) ---------- */
+body{font-size:15px}
+nav.tabs button{font-size:15px}
+.pborg{font-size:13.5px}.pborg b{font-size:16px}
+.pbtitle{font-size:34px}
+.pbref small{font-size:13px}.pbref b{font-size:17px}
+.pbsl label{font-size:13.5px}
+.pbdd{font-size:14px;padding:6px 8px}
+.pbdr input{font-size:13.5px;padding:3px 5px}
+.pbdq button{font-size:12.5px;padding:3px 5px}
+#pbDrop{font-size:14.5px}
+.pbclear{font-size:15px}
+.fbar,.fchip,.fbtn,.fclear,.fmeta{font-size:14px}
+.pbseg button{font-size:14px;padding:6px 28px}
+.pbseg.sm button{font-size:13px}
+.pbk .h{font-size:19px}
+.pbk .v{font-size:31px}
+.pbk .s{font-size:13px}
+.pbcap{font-size:18px}
+table.pbt{font-size:14.5px}
+table.pbt th{font-size:13.5px}
+table.pbt tr.l0 td:first-child{font-size:14.5px}
+.pbrowh b{font-size:15px}
+.pbhd{font-size:16px}
+.pbnote{font-size:13px}
+.pbbars .plot b{font-size:14px}
+.pbbars .lab{font-size:13px}
+.pbbars.grp.many .lab{font-size:12px}.pbbars.grp.many .plot b{font-size:12px}
+.pbleg{font-size:13.5px}
+.pbbtn{font-size:18px}
+.bh h2{font-size:24px}.bh p{font-size:15px}
+table.dt{font-size:14px}
+table.dt th{font-size:13.5px}
+.toolbar input.search,.seg button,.ib,.pager{font-size:14px}
+.ct{font-size:16px}.cs{font-size:13.5px}
+#tip{font-size:14px}
+.chat-body,.chat-input input{font-size:15px}

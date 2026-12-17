@@ -9,6 +9,8 @@ const DCOLS = [
   // v5: same column order and names as the Power BI "Defects Details" table, then the extra v4 columns
   ['id', 'Defect ID', i => fmt(DF.id[i]).replace(/,/g, ''), i => DF.id[i], null, 1],
   ['code', 'Defect Code', i => `<b>${esc(DF.code[i])}</b>`, i => DF.code[i], i => DF.code[i]],
+  ['img', 'Defect Image', null, null, null],
+  ['aimg', 'ATR Image', null, null, null],
   ['ro', 'RO', i => esc(pj(i, p => PROJ.roName(p).replace('RO-', ''))), i => pj(i, p => PROJ.roName(p)), i => pj(i, p => PROJ.roName(p))],
   ['piu', 'PIU', i => esc(pj(i, p => PROJ.piuName(p))), i => pj(i, p => PROJ.piuName(p)), i => pj(i, p => PROJ.piuName(p))],
   ['state', 'State', i => esc(pj(i, p => PROJ.state_name.v[PROJ.state_name.c[p]])), i => pj(i, p => PROJ.state_name.v[PROJ.state_name.c[p]]), i => pj(i, p => PROJ.state_name.v[PROJ.state_name.c[p]])],
@@ -25,8 +27,6 @@ const DCOLS = [
   ['t1', 'Defect Type', i => esc(dname('t1', i)), i => dname('t1', i), i => dname('t1', i)],
   ['so', 'Source', i => esc(dname('so', i)), i => dname('so', i), i => dname('so', i)],
   ['as', 'Asset Name', i => esc(dname('as', i)), i => dname('as', i), i => dname('as', i)],
-  ['img', 'Defect Image', null, null, null],
-  ['aimg', 'ATR Image', null, null, null],
   ['dd', 'Due Date', i => dstr(DF.dd[i]), i => DF.dd[i], i => diso(DF.dd[i]), 1],
   ['due', 'Timeline', i => { const t = dueText(i); return DF.st[i] === 0 && DF.od[i] ? `<span style="color:var(--crit)">${t}</span>` : t }, i => DF.st[i] ? 1e6 : (DF.dd[i] === NULLDAY ? 1e5 : DF.dd[i] - TODAY), i => dueText(i)],
   ['cr', 'Critical', i => DF.cr[i] ? '<span class="badge crit">Critical</span>' : '', i => DF.cr[i], i => DF.cr[i] ? 'Yes' : 'No'],
@@ -56,15 +56,16 @@ function ddRender() {
   const R = DD.rows, n = R.length, pages = Math.max(1, Math.ceil(n / DD.size)); if (DD.page >= pages) DD.page = pages - 1;
   const from = DD.page * DD.size, to = Math.min(n, from + DD.size);
   const cols = DCOLS.filter(c => DD.img || (c[0] !== 'img' && c[0] !== 'aimg'));
-  const thumb = (u, lab) => u ? `<img class="thumb" src="${esc(u)}" alt="${lab}" loading="lazy" onerror="this.outerHTML='<span class=noimg>n/a</span>'">` : '<span class="noimg">–</span>';
+  const thumb = (u, lab, i) => u ? `<img class="thumb ph" data-ph="${i}" src="${esc(u)}" alt="${lab} photo" title="Click to view full size and download" loading="lazy" onerror="this.outerHTML='<span class=noimg>n/a</span>'">` : '<span class="noimg">No photo</span>';
   let h = `<table class="dt"><thead><tr>${cols.map(c => `<th class="${c[5] ? 'n' : ''} ${DD.sort.k === c[0] ? 'sorted' : ''}" data-k="${c[0]}" ${c[3] ? '' : 'style="cursor:default"'}>${c[1]}${c[3] ? `<span class="ar">${DD.sort.k === c[0] ? (DD.sort.d > 0 ? '▲' : '▼') : '↕'}</span>` : ''}</th>`).join('')}</tr></thead><tbody>`;
   for (let j = from; j < to; j++) {
     const i = R[j];
-    h += `<tr class="click" data-i="${i}">${cols.map(c => c[0] === 'img' ? `<td>${thumb(defImg(i), 'Defect')}</td>` : c[0] === 'aimg' ? `<td>${DF.st[i] || DF.bk[i] > 1 ? thumb(atrImg(i), 'ATR') : '<span class="noimg">–</span>'}</td>` : `<td class="${c[5] ? 'n' : ''}">${c[2](i)}</td>`).join('')}</tr>`;
+    h += `<tr class="click" data-i="${i}">${cols.map(c => c[0] === 'img' ? `<td class="phc">${thumb(defImg(i), 'Defect', i)}</td>` : c[0] === 'aimg' ? `<td class="phc">${DF.st[i] || DF.bk[i] > 1 ? thumb(atrImg(i), 'ATR', i) : '<span class="noimg">Not yet</span>'}</td>` : `<td class="${c[5] ? 'n' : ''}">${c[2](i)}</td>`).join('')}</tr>`;
   }
   h += '</tbody></table>';
   $('#dd-table').innerHTML = n ? h : '<div class="empty">No defects match.</div>';
   $('#dd-table').querySelectorAll('tr[data-i]').forEach(tr => tr.onclick = () => openDefect(+tr.dataset.i));
+  $('#dd-table').querySelectorAll('img.ph').forEach(im => im.onclick = e => { e.stopPropagation(); pbPhoto(+im.dataset.ph) });
   $('#dd-table').querySelectorAll('th[data-k]').forEach(th => { const c = DCOLS.find(x => x[0] === th.dataset.k); if (!c[3]) return; th.onclick = () => { const k = th.dataset.k; if (DD.sort.k === k) DD.sort.d *= -1; else DD.sort = { k, d: c[5] ? -1 : 1 }; ddRows(); ddRender() } });
   $('#dd-pager').innerHTML = `<span>Rows ${fmt(n ? from + 1 : 0)}–${fmt(to)} of <b style="color:var(--ink)">${fmt(n)}</b></span>
     <select id="dd-size">${[25, 50, 100, 200].map(s => `<option ${s === DD.size ? 'selected' : ''}>${s}</option>`).join('')}</select>

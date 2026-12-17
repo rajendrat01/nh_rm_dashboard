@@ -33,6 +33,7 @@ function renderChips() {
   if (F.bk.size) chips.push(['ATR stage', [...F.bk].map(b => BK[b]).join(', '), () => F.bk.clear()]);
   if (F.crit) chips.push(['Critical', 'only critical', () => F.crit = false]);
   if (F.d0 != null || F.d1 != null) chips.push(['Raised', `${F.d0 != null ? dstr(F.d0) : 'start'} → ${F.d1 != null ? dstr(F.d1) : 'today'}`, () => { F.d0 = F.d1 = null }]);
+  if (F.mon.size) { const ms = [...F.mon].sort((a, b) => b - a).map(m => monLabel(m)); chips.push(['Month', ms.length > 3 ? ms.slice(0, 3).join(', ') + ` +${ms.length - 3}` : ms.join(', '), () => F.mon.clear()]) }
   if (!F.validSrc) chips.push(['Source rule', 'all defects (incl. invalid source)', () => F.validSrc = true]);
   if (F.rule === 'pcc') chips.push(['O&M rule', "incl. 'PCC Issued, CC Pending'", () => F.rule = 'cc']);
   fb.innerHTML = `<button class="fbtn" id="fOpen"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>More filters</button>` +

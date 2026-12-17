@@ -2414,7 +2414,7 @@ async function gPoint(tok, el, html, ms = 700, pad = 5) {
 function gIsDefault() {
   const nhai = PROJ.tenant_name.v.indexOf('NHAI');
   return DIMS.every(d => d.k === 'tenant' ? (F.tenant.size === 1 && F.tenant.has(nhai)) : !F[d.k].size) && DDIMS.every(d => !F[d.k].size)
-    && !F.status && !F.bk.size && !F.crit && F.d0 == null && F.d1 == null && F.validSrc && F.rule === 'cc';
+    && !F.status && !F.bk.size && !F.crit && F.d0 == null && F.d1 == null && !F.mon.size && F.validSrc && F.rule === 'cc' && F.scope === 'om';
 }
 const gFind = (arr, s) => { let i = arr.indexOf(s); if (i < 0) { const t = String(s).trim(); i = arr.findIndex(x => String(x == null ? '' : x).trim() === t) } return i };
 const GPCOL = { tenant: 'tenant_name', ro: 'ro_name', piu: 'piu_name', state: 'state_name', corridor: 'corridor_name', agency: 'agency_name' };
@@ -2426,49 +2426,58 @@ function gOptionValue(k, s) {   // the value the filter panel's checkbox carries
   if (k === 'upc') return PROJ.upcList.indexOf(s);
   return -1;
 }
-// set the view through the real filter panel: open it, search, tick, choose, Apply — the user sees exactly how.
-// The bubble keeps a short running checklist instead of narrating every click; the voice speaks once.
+// v5: set the view through the real filter boxes at the top (the Power BI slicers): open a box, type in its search,
+// tick the option, close it — the user sees exactly where to click. The bubble keeps a short running checklist.
 async function gOperate(tok, v) {
   const f = v.filters || {}, nm = s => String(s).trim().replace(/^RO-/, 'RO ');
-  const body = () => $('#fpBody'), done = [];
+  const done = [], missed = [];
   const list = cur => gTell(`<div class="g-title">Setting the filters</div><ul class="g-flt">${done.map(d => `<li class="on">${d}</li>`).join('')}${cur ? `<li class="run">${cur}</li>` : ''}</ul>
-    <div class="g-note">You can set these yourself any time from <b>Filters</b> — or press <b>Skip</b>.</div>`, null, false);
+    <div class="g-note">You can set these yourself any time with the filter boxes at the top — or press <b>Skip</b>.</div>`, null, false);
   const step = async (label, fn) => { list(label); await fn(); done.push(label); list(null) };
+  const box = k => $(`#pbSlicers .pbdd[data-k="${k}"]`);
+  const opt = val => $(`#pbDrop .pbopts input[data-v="${CSS.escape(String(val))}"]`);
+  // open one filter box, do the ticking, close it again
+  const slicer = async (k, fn) => {
+    const b = box(k); if (!b) return false;
+    await gPoint(tok, b, null, 320); if (PB.drop !== k) await gPress(tok, b); await gWait(tok, 260);
+    const ok = await fn();
+    await gWait(tok, 250); if (PB.drop) { const b2 = box(k); if (b2) { gCursorTo(b2); await gPress(tok, b2) } else pbClose() }
+    await gWait(tok, 150); return ok;
+  };
+  const tick = async (val, query, want = true) => {
+    const q = $('#pbDrop input.q');
+    if (q && query) { await gPoint(tok, q, null, 160); await gType(tok, q, query); await gWait(tok, 200) }
+    const inp = opt(val); if (!inp) return false;
+    if (inp.checked !== want) { await gPoint(tok, inp.closest('label'), null, 300); await gPress(tok, inp); await gWait(tok, 300) }
+    return true;
+  };
   list(null); gSay('I will set the filters for you.');
-  // start from the standard view, with the panel's own Reset
-  if (!gIsDefault()) await step('Back to the standard view', async () => {
-    await gPoint(tok, $('#fOpen'), null, 350); await gPress(tok, $('#fOpen')); await gWait(tok, 300);
-    await gPoint(tok, $('#fpReset'), null, 350); await gPress(tok, $('#fpReset')); await gWait(tok, 300);
-  });
+  if (!gIsDefault()) await step('Clear All — back to the standard view', async () => { const c = $('#pbClear'); await gPoint(tok, c, null, 350); await gPress(tok, c); await gWait(tok, 350) });
   const scope = v.scope || 'om';
-  if (F.scope !== scope) { const b = $(`#scopeSeg button[data-v="${scope}"]`); await step(`Projects → <b>${esc(b.textContent)}</b>`, async () => { await gPoint(tok, b, null, 350); await gPress(tok, b); await gWait(tok, 250) }) }
-  await gPoint(tok, $('#fOpen'), null, 400); await gPress(tok, $('#fOpen')); await gWait(tok, 330);
-  const missed = [];
-  // tenants other than the default NHAI: untick NHAI first
+  if (F.scope !== scope) await step(`<span class="g-k">Project Stage</span> → <b>${esc((PB_STAGE.find(x => x[0] === scope) || [, scope])[1])}</b>`, () => slicer('scope', () => tick(scope)));
   if (v.all_tenants || (f.tenant && f.tenant.length)) {
-    const nhai = body().querySelector(`input[data-k="tenant"][value="${PROJ.tenant_name.v.indexOf('NHAI')}"]`);
-    if (nhai && nhai.checked) await step('Not only NHAI', async () => { await gPoint(tok, nhai.closest('label'), null, 350); await gPress(tok, nhai) });
+    const nhai = PROJ.tenant_name.v.indexOf('NHAI'), want = (f.tenant || []).map(s => gOptionValue('tenant', s)).filter(x => x >= 0);
+    await step(`<span class="g-k">Tenant Name</span> → <b>${want.length ? esc(want.map(x => PROJ.tenant_name.v[x]).join(', ')) : 'All'}</b>`, () => slicer('tenant', async () => {
+      if (!want.includes(nhai) && F.tenant.has(nhai)) await tick(nhai, null, false);
+      for (const x of want) await tick(x);
+      return true;
+    }));
   }
-  for (const k of ['tenant', 'ro', 'piu', 'state', 'corridor', 'agency', 'upc', 'nh', 'type', 'src', 'asset']) for (const s of (f[k] || [])) {
-    const val = gOptionValue(k, s);
-    const box = () => body().querySelector(`input[type=checkbox][data-k="${k}"][value="${CSS.escape(String(val))}"]`);
-    if (val === -1 || val == null) { missed.push(nm(s)); continue }
-    await step(`<span class="g-k">${esc(GFLT[k])}</span> → <b>${esc(nm(s))}</b>`, async () => {
-      const search = body().querySelector(`.fsearch[data-s="${k}"]`);
-      if (search) { await gPoint(tok, search, null, 180); await gType(tok, search, nm(s).replace(/^RO /, '').slice(0, 18)); await gWait(tok, 180) }
-      const b = box(); if (!b) { missed.push(nm(s)); return }
-      if (!b.checked) { await gPoint(tok, b.closest('label'), null, 280); await gPress(tok, b) }
+  const SL = { ro: 'RO', piu: 'PIU', state: 'State', corridor: 'Corridor Name', agency: 'Agency Name', upc: 'Search By UCC - Project Name', nh: 'NH', type: 'Defect Type', src: 'Source' };
+  for (const k of ['ro', 'piu', 'state', 'corridor', 'agency', 'upc', 'nh', 'type', 'src', 'asset']) for (const s2 of (f[k] || [])) {
+    const val = gOptionValue(k, s2);
+    if (val === -1 || val == null || !SL[k]) { missed.push(nm(s2)); continue }     // asset has no filter box: set directly afterwards
+    await step(`<span class="g-k">${esc(SL[k])}</span> → <b>${esc(nm(s2))}</b>`, async () => {
+      const query = k === 'upc' ? PROJ.upcList[val] : nm(s2).replace(/^RO /, '').slice(0, 18);
+      const ok = await slicer(k, () => tick(val, query)); if (!ok) missed.push(nm(s2));
     });
   }
-  const pill = (sel, label) => step(label, async () => { const b = body().querySelector(sel); if (b) { await gPoint(tok, b, null, 300); await gPress(tok, b) } else missed.push(label.replace(/<[^>]+>/g, '')) });
-  if (v.status) await pill(`[data-g="status"] button[data-v="${v.status}"]`, `<span class="g-k">Status</span> → <b>${esc(STATUS_LBL[v.status])}</b>`);
-  if (v.atr) await pill(`[data-g="bk"] button[data-v="${v.atr}"]`, `<span class="g-k">ATR stage</span> → <b>${esc(BK[v.atr])}</b>`);
-  if (v.critical) await pill('[data-g="crit"]', '<span class="g-k">Only</span> <b>critical defects</b>');
-  for (const [id, val, lab] of [['#fd0', v.from, 'from'], ['#fd1', v.to, 'to']]) if (val) {
-    const inp = $(id); if (!inp) continue;
-    await step(`<span class="g-k">${v.page === 'inspections' ? 'Inspected' : 'Raised'} ${lab}</span> <b>${esc(val)}</b>`, async () => { await gPoint(tok, inp, null, 250); inp.value = val; inp.dispatchEvent(new Event('change')) });
+  if (v.status) await step(`<span class="g-k">Defect Status</span> → <b>${esc((PB_STATUS.find(x => x[0] === v.status) || [, STATUS_LBL[v.status]])[1])}</b>`, () => slicer('status', () => tick(v.status)));
+  if (v.atr) await step(`<span class="g-k">ATR Status</span> → <b>${esc(PB_ATR[v.atr])}</b>`, () => slicer('bk', () => tick(+v.atr)));
+  if (v.critical) missed.push('critical');   // no filter box for it: set directly afterwards (shows as a chip)
+  for (const [id, val, lab] of [['#pbD0', v.from, 'from'], ['#pbD1', v.to, 'to']]) if (val) {
+    await step(`<span class="g-k">${v.page === 'inspections' ? 'Inspected' : 'Defects Created Date'} ${lab}</span> <b>${esc(val)}</b>`, async () => { const inp = $(id); if (!inp) return; await gPoint(tok, inp, null, 300); inp.value = val; inp.dispatchEvent(new Event('change')); await gWait(tok, 300) });
   }
-  await gPoint(tok, $('#fpApply'), null, 300); await gPress(tok, $('#fpApply')); await gWait(tok, 300);
   gEl().querySelector('.g-cur').classList.remove('on');
   return missed;
 }
@@ -2563,7 +2572,7 @@ function gMapPoint(i) {
 }
 
 /* ---------- the walk ---------- */
-const GPAGE = { defects: 'Defect details', map: 'Network map', regional: 'Regional tables', monthly: 'Month-wise', inspections: 'Joint inspections', projects: 'Projects', overview: 'Pulse' };
+const GPAGE = { dash: 'Dashboard', defects: 'Defect details', map: 'Network map', regional: 'Regional tables', monthly: 'Month-wise', inspections: 'Joint inspections', projects: 'Projects', overview: 'Pulse' };
 const GFLT = { tenant: 'Tenant', ro: 'Regional Office', piu: 'PIU', state: 'State', corridor: 'Corridor', agency: 'Contractor', upc: 'Project', type: 'Defect type', src: 'Source', asset: 'Asset', nh: 'National Highway' };
 // the label each filter has in the filter bar (from DIMS / DDIMS and renderFbar), to find its chip
 const GCHIP = Object.assign({}, ...DIMS.map(d => ({ [d.k]: d.label })), ...DDIMS.map(d => ({ [d.k]: d.label })), { status: 'Status', atr: 'ATR stage', critical: 'Critical', date: 'Raised' });
@@ -2613,10 +2622,10 @@ async function guideRun(v, r, card) {
     // 2. the agent sets the same question on the dashboard through the real Filters panel
     const steps = gSteps(v);
     if (steps.length || (v.scope && v.scope !== 'om')) {
-      gPlace($('#fbar'), 6);
+      gPlace($('#pbSlicers'), 6);
       let missed = [];
       try { missed = await gOperate(tok, v) }
-      catch (e) { if (e instanceof GuideStop) throw e; console.warn('guide: filter panel step failed', e); missed = ['(panel)']; closeSheet() }
+      catch (e) { if (e instanceof GuideStop) throw e; console.warn('guide: filter box step failed', e); missed = ['(slicer)']; pbClose() }
       // check the result against the checked view; if the panel could not set something, set it directly
       const want = { filters: {} }; steps.forEach(s => s.set(want));
       const before = JSON.stringify([...F.piu, ...F.ro, ...F.type, F.status, [...F.bk], F.crit, F.d0, F.d1]);
@@ -2672,6 +2681,7 @@ function guideEnd() {
   GUIDE.tok++; const g = $('#guide'); if (!g) return;
   if (window.speechSynthesis) speechSynthesis.cancel();
   if ($('#fpanel').classList.contains('open')) closeSheet();      // stopped while the agent had the Filters panel open
+  if (typeof pbClose === 'function' && PB.drop) pbClose();         // v5: or a filter box
   g.querySelector('.g-cur').classList.remove('on');
   g.classList.remove('on'); setTimeout(() => { if (!g.classList.contains('on')) g.hidden = true }, 260);
   $$('.g-pop,.g-glow').forEach(e => e.classList.remove('g-pop', 'g-glow'));

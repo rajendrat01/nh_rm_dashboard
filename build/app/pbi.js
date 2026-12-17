@@ -228,17 +228,17 @@ function pbBars(items, h) {
 }
 function pbGroupBars(items, names, h, rot) {
   const max = Math.max(1, ...items.map(x => Math.max(x.a, x.b)));
-  return `<div class="pbbars grp ${rot ? 'many' : ''}" style="--h:${h}px">${items.map((x, i) => `<div class="col" data-i="${i}"><div class="plot"><div class="pair"><div><b class="num">${x.a}</b><div class="bar" style="height:${(x.a / max * 100).toFixed(2)}%;background:#118DFF"></div></div><div><b class="num">${x.b}</b><div class="bar" style="height:${(x.b / max * 100).toFixed(2)}%;background:#12239E"></div></div></div></div><div class="lab">${esc(x.l)}</div></div>`).join('')}</div>
-    <div class="pbleg c"><span><i style="background:#118DFF"></i>${names[0]}</span><span><i style="background:#12239E"></i>${names[1]}</span></div>`;
+  return `<div class="pbbars grp ${rot ? 'many' : ''}" style="--h:${h}px">${items.map((x, i) => `<div class="col" data-i="${i}"><div class="plot"><div class="pair"><div><b class="num">${x.a}</b><div class="bar" style="height:${(x.a / max * 100).toFixed(2)}%;background:#D2A26B"></div></div><div><b class="num">${x.b}</b><div class="bar" style="height:${(x.b / max * 100).toFixed(2)}%;background:#7A4419"></div></div></div></div><div class="lab">${esc(x.l)}</div></div>`).join('')}</div>
+    <div class="pbleg c"><span><i style="background:#D2A26B"></i>${names[0]}</span><span><i style="background:#7A4419"></i>${names[1]}</span></div>`;
 }
 function pbWireBars(el, fns, tips) { el.querySelectorAll('.col').forEach(c => { const i = +c.dataset.i; if (fns[i]) { c.classList.add('go'); c.onclick = fns[i] } if (tips && tips[i]) hoverable(c, tips[i]) }) }
 function pbCharts(S) {
   // defect types: the most frequent types in the selection (all statuses), like the report
   const ty = [...S.type].map((v, i) => [i, v]).filter(x => x[1] > 0 && !/^(others?|\(not set\)|)$/i.test((M.dicts.t1[x[0]] || '').trim())).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  $('#pbTypes').innerHTML = ty.length ? pbBars(ty.map(([i, v]) => ({ l: (M.dicts.t1[i] || '(not set)').trim(), v, c: '#118DFF', on: F.type.has(i) })), 250) + `<div class="pbnote">Top ${ty.length} defect types by number of defects ("Other" left out) · click a bar to filter</div>` : '<div class="empty">No defects.</div>';
+  $('#pbTypes').innerHTML = ty.length ? pbBars(ty.map(([i, v]) => ({ l: (M.dicts.t1[i] || '(not set)').trim(), v, c: '#8B5A2B', on: F.type.has(i) })), 250) + `<div class="pbnote">Top ${ty.length} defect types by number of defects ("Other" left out) · click a bar to filter</div>` : '<div class="empty">No defects.</div>';
   pbWireBars($('#pbTypes'), ty.map(([i]) => () => toggleIn(F.type, i)), ty.map(([i, v]) => () => `<div class="tt">${esc(M.dicts.t1[i])}</div>${row('Defects', fmt(v))}${row('Share', pc(v / A.total, 1))}`));
   // status of open defects by ATR stage
-  const st = [[1, '#118DFF'], [2, '#50005C'], [3, '#D64550']];
+  const st = [[1, '#E08A00'], [2, '#50005C'], [3, '#D64550']];
   $('#pbStatus').innerHTML = pbBars(st.map(([b, c]) => ({ l: PB_ATR[b], v: A.bk[b], c, on: F.bk.has(b) })), 250);
   pbWireBars($('#pbStatus'), st.map(([b]) => () => toggleIn(F.bk, b)), st.map(([b]) => () => `<div class="tt">${PB_ATR[b]}</div>${row('Open defects', fmt(A.bk[b]))}${row('of which past due', fmt(A.bkOver[b]))}`));
   // source-wise last vs current month

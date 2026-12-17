@@ -137,11 +137,11 @@ function drawGlance(S) {
   const a = A;
   donutCard($('#gl-split'), 'Defect status split', 'Every defect in the current selection', [
     { label: 'Closed', v: a.closed, c: '--good', go: () => { F.status = F.status === 'closed' ? null : 'closed'; refresh() } },
-    { label: 'Open', v: a.open, c: '--crit', go: () => { F.status = F.status === 'open' ? null : 'open'; refresh() } }], fmt(a.total), 'Total defects', true);
+    { label: 'Open', v: a.open, c: '--warn', go: () => { F.status = F.status === 'open' ? null : 'open'; refresh() } }], fmt(a.total), 'Total defects', true);
   donutCard($('#gl-wait'), 'Where open defects wait', 'ATR stage of every open defect', [
-    { label: 'ATR not submitted', v: a.bk[1], c: '--plum1', go: () => toggleIn(F.bk, 1) },
-    { label: 'Pending AE/IE verification', v: a.bk[2], c: '--plum2', go: () => toggleIn(F.bk, 2) },
-    { label: 'ATR rejected', v: a.bk[3], c: '--plum3', ink: 'var(--plum1)', go: () => toggleIn(F.bk, 3) }], fmt(a.open), 'Open defects', true);
+    { label: 'ATR not submitted', v: a.bk[1], c: '--serious', go: () => toggleIn(F.bk, 1) },
+    { label: 'Pending AE/IE verification', v: a.bk[2], c: '--warn', go: () => toggleIn(F.bk, 2) },
+    { label: 'ATR rejected', v: a.bk[3], c: '--crit', ink: '#fff', go: () => toggleIn(F.bk, 3) }], fmt(a.open), 'Open defects', true);
   // backlog curve
   const el = $('#gl-backlog'), v = S.open, n = v.length, W = 560, H = 190, l = 46, r = 14, t = 14, b = 26;
   const hi = Math.max(1, ...v) * 1.1, X = i => l + i * (W - l - r) / (n - 1), Y = x => t + (H - t - b) * (1 - x / hi);

@@ -42,7 +42,7 @@ function renderMonthly() {
   const src = MON_HEAT === 'open' ? D.roOpen : MON_HEAT === 'over' ? D.roOver : D.roRaised;
   const ros = A.ro.filter(r => r.total > 0).map(r => r.r).sort((a, b) => src[b][D.n - 1] - src[a][D.n - 1] || (PROJ.ro_name.v[a] || '').localeCompare(PROJ.ro_name.v[b] || ''));
   let mx = 1; ros.forEach(r => ks.forEach(k => { if (src[r][k] > mx) mx = src[r][k] }));
-  const ramp = ['--age1', '--age2', '--age3', '--age4', '--age5'];
+  const ramp = ['--heat1', '--heat2', '--heat3', '--heat4', '--heat5'];   // v5: reds = more open defects carried over
   const col = v => v <= 0 ? 'var(--surface-3)' : `var(${ramp[Math.min(4, Math.floor(Math.sqrt(v / mx) * 5))]})`;
   let h = `<table class="dt" style="min-width:${180 + ks.length * 34}px"><thead><tr><th style="cursor:default">Regional Office</th>${months.map(m => `<th class="n" style="cursor:default;padding:9px 2px;text-align:center">${monShort(m)}<br><span style="color:var(--muted);font-weight:400">${String(2020 + Math.floor(m / 12)).slice(2)}</span></th>`).join('')}</tr></thead><tbody>`;
   ros.forEach(r => { h += `<tr><td>${esc((PROJ.ro_name.v[r] || '(not set)').replace('RO-', ''))}</td>${ks.map((k, j) => `<td data-r="${r}" data-k="${k}" style="padding:2px"><i style="display:block;height:22px;border-radius:4px;background:${col(src[r][k])}"></i></td>`).join('')}</tr>` });

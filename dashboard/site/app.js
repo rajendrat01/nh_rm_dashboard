@@ -321,6 +321,7 @@ const stamp = () => ASOF.toISOString().slice(0, 10);
 const PAGES = {}; let CUR = 'dash'; const DIRTY = new Set();
 function registerPage(k, render) { PAGES[k] = render }
 function showPage(k) {
+  document.body.classList.toggle('pbmode', k === 'dash' || k === 'defects' || k === 'inspections');   // v5: Power BI look on these pages only
   CUR = k; $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === k));
   $$('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + k));
   if (DIRTY.has(k) || !PAGES[k]._done) { PAGES[k](); PAGES[k]._done = true; DIRTY.delete(k) }
@@ -635,11 +636,11 @@ function drawGlance(S) {
   const a = A;
   donutCard($('#gl-split'), 'Defect status split', 'Every defect in the current selection', [
     { label: 'Closed', v: a.closed, c: '--good', go: () => { F.status = F.status === 'closed' ? null : 'closed'; refresh() } },
-    { label: 'Open', v: a.open, c: '--crit', go: () => { F.status = F.status === 'open' ? null : 'open'; refresh() } }], fmt(a.total), 'Total defects', true);
+    { label: 'Open', v: a.open, c: '--warn', go: () => { F.status = F.status === 'open' ? null : 'open'; refresh() } }], fmt(a.total), 'Total defects', true);
   donutCard($('#gl-wait'), 'Where open defects wait', 'ATR stage of every open defect', [
-    { label: 'ATR not submitted', v: a.bk[1], c: '--plum1', go: () => toggleIn(F.bk, 1) },
-    { label: 'Pending AE/IE verification', v: a.bk[2], c: '--plum2', go: () => toggleIn(F.bk, 2) },
-    { label: 'ATR rejected', v: a.bk[3], c: '--plum3', ink: 'var(--plum1)', go: () => toggleIn(F.bk, 3) }], fmt(a.open), 'Open defects', true);
+    { label: 'ATR not submitted', v: a.bk[1], c: '--serious', go: () => toggleIn(F.bk, 1) },
+    { label: 'Pending AE/IE verification', v: a.bk[2], c: '--warn', go: () => toggleIn(F.bk, 2) },
+    { label: 'ATR rejected', v: a.bk[3], c: '--crit', ink: '#fff', go: () => toggleIn(F.bk, 3) }], fmt(a.open), 'Open defects', true);
   // backlog curve
   const el = $('#gl-backlog'), v = S.open, n = v.length, W = 560, H = 190, l = 46, r = 14, t = 14, b = 26;
   const hi = Math.max(1, ...v) * 1.1, X = i => l + i * (W - l - r) / (n - 1), Y = x => t + (H - t - b) * (1 - x / hi);
@@ -1221,7 +1222,7 @@ function renderMonthly() {
   const src = MON_HEAT === 'open' ? D.roOpen : MON_HEAT === 'over' ? D.roOver : D.roRaised;
   const ros = A.ro.filter(r => r.total > 0).map(r => r.r).sort((a, b) => src[b][D.n - 1] - src[a][D.n - 1] || (PROJ.ro_name.v[a] || '').localeCompare(PROJ.ro_name.v[b] || ''));
   let mx = 1; ros.forEach(r => ks.forEach(k => { if (src[r][k] > mx) mx = src[r][k] }));
-  const ramp = ['--age1', '--age2', '--age3', '--age4', '--age5'];
+  const ramp = ['--heat1', '--heat2', '--heat3', '--heat4', '--heat5'];   // v5: reds = more open defects carried over
   const col = v => v <= 0 ? 'var(--surface-3)' : `var(${ramp[Math.min(4, Math.floor(Math.sqrt(v / mx) * 5))]})`;
   let h = `<table class="dt" style="min-width:${180 + ks.length * 34}px"><thead><tr><th style="cursor:default">Regional Office</th>${months.map(m => `<th class="n" style="cursor:default;padding:9px 2px;text-align:center">${monShort(m)}<br><span style="color:var(--muted);font-weight:400">${String(2020 + Math.floor(m / 12)).slice(2)}</span></th>`).join('')}</tr></thead><tbody>`;
   ros.forEach(r => { h += `<tr><td>${esc((PROJ.ro_name.v[r] || '(not set)').replace('RO-', ''))}</td>${ks.map((k, j) => `<td data-r="${r}" data-k="${k}" style="padding:2px"><i style="display:block;height:22px;border-radius:4px;background:${col(src[r][k])}"></i></td>`).join('')}</tr>` });
@@ -1358,6 +1359,7 @@ function ddRows() {
   for (let i = 0; i < N; i++) {
     if (!DM[i]) continue;
     if (st === 'open' && DF.st[i]) continue; if (st === 'closed' && !DF.st[i]) continue; if (st === 'over' && (DF.st[i] || !DF.od[i])) continue;
+    if (st[0] === 'b' && DF.bk[i] !== +st[1]) continue;   // v5: ATR stage quick filters
     if (q) {
       const p = DF.p[i];
       const hay = DF.code[i].toLowerCase() + ' ' + (p !== 65535 ? (PROJ.ucc[p] + ' ' + PROJ.upc[p] + ' ' + PROJ.name[p] + ' ' + PROJ.piuName(p)).toLowerCase() : '') + ' ' + chain(DF.sc[i]) + ' ' + (M.dicts.t1[DF.t1[i]] || '').toLowerCase();
@@ -1398,13 +1400,17 @@ function ddRender() {
 function renderDefects() { ddRows(); DD.page = 0; ddRender() }
 EXPORTS.defects = () => {
   const R = DD.rows || []; const cols = DCOLS.filter(c => c[4]);
-  const head = ['Defect ID', ...cols.map(c => c[1]), 'Latitude', 'Longitude', 'UPC', 'Corridor', 'NH', 'Tenant', 'Defect type (master)', 'Side', 'ATR submitted', 'ATR reviewed', 'Inspection', 'Defect photo URL', 'ATR photo URL'];
+  const ci = cols.findIndex(c => c[0] === 'code') + 1;
+  const hl = (u, t) => u ? `=HYPERLINK("${u}","${t}")` : '';
+  const head = ['Defect ID', ...cols.slice(0, ci).map(c => c[1]), 'Defect Image (click to open)', 'ATR Image (click to open)', ...cols.slice(ci).map(c => c[1]), 'Latitude', 'Longitude', 'UPC', 'Corridor', 'NH', 'Tenant', 'Defect type (master)', 'Side', 'ATR submitted', 'ATR reviewed', 'Inspection', 'Defect photo URL', 'ATR photo URL'];
+  if (!IMG) toast('Photo links are still loading — try Export again in a few seconds');
   const rows = new Array(R.length);
   for (let j = 0; j < R.length; j++) {
     const i = R[j], p = DF.p[i];
-    rows[j] = [DF.id[i], ...cols.map(c => c[4](i)), isNaN(DF.lat[i]) ? '' : DF.lat[i].toFixed(6), isNaN(DF.lon[i]) ? '' : DF.lon[i].toFixed(6),
+    const du = defImg(i) || '', au = DF.st[i] || DF.bk[i] > 1 ? atrImg(i) || '' : '';
+    rows[j] = [DF.id[i], ...cols.slice(0, ci).map(c => c[4](i)), hl(du, 'Defect photo'), hl(au, 'ATR photo'), ...cols.slice(ci).map(c => c[4](i)), isNaN(DF.lat[i]) ? '' : DF.lat[i].toFixed(6), isNaN(DF.lon[i]) ? '' : DF.lon[i].toFixed(6),
       pj(i, p => PROJ.upc[p]), pj(i, p => PROJ.corridor_name.v[PROJ.corridor_name.c[p]]), pj(i, p => PROJ.nh_number.v[PROJ.nh_number.c[p]]), pj(i, p => PROJ.tenant_name.v[PROJ.tenant_name.c[p]]),
-      dname('ty', i), dname('sd', i), diso(DF.ats[i]), diso(DF.atv[i]), DF.ins[i] >= 0 ? inspCode(DF.ins[i]) : '', defImg(i) || '', atrImg(i) || ''];
+      dname('ty', i), dname('sd', i), diso(DF.ats[i]), diso(DF.atv[i]), DF.ins[i] >= 0 ? inspCode(DF.ins[i]) : '', du, au];
   }
   csvDownload(`defect_details_${stamp()}.csv`, head, rows);
 };
@@ -1436,27 +1442,37 @@ function renderInspections() {
   }
   let covT = 0, covL = 0, stale = 0;
   projU.forEach(u => { const s = upcMon.get(u); if (s && s.has(11)) covT++; if (s && s.has(10)) covL++; const l = lastJI.get(u); if (l == null || TODAY - l > 60) stale++ });
-  const tiles = [
-    ['Joint inspections', fmt(total), 'in the selection, all time'],
-    [`${monLabel(m1, 1)}`, fmt(thisM), `inspections closed · to ${dstr(TODAY)}`],
-    [`${monLabel(m1 - 1, 1)}`, fmt(lastM), 'inspections closed'],
-    ['Projects inspected this month', pc(projU.size ? covT / projU.size : 0), `${fmt(covT)} of ${fmt(projU.size)} · last month ${pc(projU.size ? covL / projU.size : 0)}`],
-    ['<i class="sw" style="background:var(--crit)"></i>No inspection in 60 days', fmt(stale), 'projects to follow up'],
+  const N0 = projU.size, notT = N0 - covT, notL = N0 - covL;
+  const tiles = [   // v5: out of all projects, how many were inspected and how many were not
+    ['Projects in the selection', fmt(N0), `${fmt(total)} joint inspections on record`, ''],
+    [`Inspected in ${monLabel(m1, 1)}`, `${fmt(covT)} <small>of ${fmt(N0)}</small>`, `${pc(N0 ? covT / N0 : 0)} of projects · month to ${dstr(TODAY)}`, 'ok'],
+    [`<i class="sw" style="background:var(--crit)"></i>Not inspected in ${monLabel(m1, 1)}`, `${fmt(notT)} <small>of ${fmt(N0)}</small>`, `${pc(N0 ? notT / N0 : 0)} of projects still to be inspected`, 'bad'],
+    [`Inspected in ${monLabel(m1 - 1, 1)}`, `${fmt(covL)} <small>of ${fmt(N0)}</small>`, `${pc(N0 ? covL / N0 : 0)} · ${fmt(notL)} projects were not inspected`, ''],
+    ['<i class="sw" style="background:var(--crit)"></i>No inspection in 60 days', fmt(stale), 'projects to follow up', 'bad'],
   ];
-  $('#in-tiles').innerHTML = tiles.map(t => `<div class="tile"><div class="l">${t[0]}</div><div class="v num">${t[1]}</div><div class="s">${t[2]}</div></div>`).join('');
-  // count table
-  const months = Array.from({ length: 12 }, (_, i) => m0 + i);
-  const ros = [...Array(nRO).keys()].filter(r => cnt[r].some(v => v) || A.ro[r].proj).sort((a, b) => (PROJ.ro_name.v[a] || '').localeCompare(PROJ.ro_name.v[b] || ''));
-  const mx = Math.max(1, ...ros.flatMap(r => [...cnt[r]]));
-  const shade = v => v ? `background:color-mix(in srgb,var(--s1) ${Math.round(12 + 60 * v / mx)}%,transparent)` : '';
-  const tot = months.map((_, k) => ros.reduce((s, r) => s + cnt[r][k], 0));
-  $('#in-count').innerHTML = `<table class="dt"><thead><tr><th style="cursor:default">Regional Office</th>${months.map(m => `<th class="n" style="cursor:default">${monLabel(m)}</th>`).join('')}<th class="n" style="cursor:default">12 months</th></tr></thead><tbody>
-    ${ros.map(r => `<tr><td>${esc((PROJ.ro_name.v[r] || '(not set)').replace('RO-', ''))}</td>${[...cnt[r]].map(v => `<td class="n" style="${shade(v)}">${v ? fmt(v) : ''}</td>`).join('')}<td class="n"><b>${fmt(cnt[r].reduce((a, b) => a + b, 0))}</b></td></tr>`).join('')}</tbody>
-    <tfoot><tr><td>Total</td>${tot.map(v => `<td class="n">${fmt(v)}</td>`).join('')}<td class="n">${fmt(tot.reduce((a, b) => a + b, 0))}</td></tr></tfoot></table>`;
-  EXPORTS.jicount = () => csvDownload(`joint_inspections_count_${stamp()}.csv`, ['Regional Office', ...months.map(m => monLabel(m, 1)), 'Total'], ros.map(r => [PROJ.ro_name.v[r], ...cnt[r], cnt[r].reduce((a, b) => a + b, 0)]));
-  // status grid RO -> PIU -> project
-  const tree = new Map(), rep = new Int32Array(PROJ.nU).fill(-1);
+  $('#in-tiles').innerHTML = tiles.map(t => `<div class="tile ${t[3]}"><div class="l">${t[0]}</div><div class="v num">${t[1]}</div><div class="s">${t[2]}</div></div>`).join('');
+  // representative contract of each project (its RO / PIU)
+  const rep = new Int32Array(PROJ.nU).fill(-1);
   for (let i = 0; i < PROJ.n; i++) if (PM[i]) { const u = PROJ.u[i]; if (rep[u] < 0 || PROJ.ct[i] === 3) rep[u] = i }
+  // count table (v5): each cell = projects inspected that month / projects of the RO; hover for the number of inspections
+  const months = Array.from({ length: 12 }, (_, i) => m0 + i);
+  const roU = new Map(); projU.forEach(u => { const p0 = rep[u]; if (p0 < 0) return; const r = PROJ.ro_name.c[p0]; if (!roU.has(r)) roU.set(r, []); roU.get(r).push(u) });
+  const done = (us, k) => { let c = 0; for (const u of us) { const s2 = upcMon.get(u); if (s2 && s2.has(k)) c++ } return c };
+  const ros = [...roU.keys()].sort((a, b) => (PROJ.ro_name.v[a] || '').localeCompare(PROJ.ro_name.v[b] || ''));
+  const COV = ['#f6c9c4', '#fadcc2', '#fbeeb8', '#d8eec6', '#b4e0a8'];
+  const shade = f => `background:${COV[Math.min(4, Math.floor(f * 5))]}`;
+  const cellJ = (c, n, ins, lab) => n ? `<td class="n" style="${shade(c / n)};text-align:center" data-t="${esc(lab)}|${c}|${n}|${ins}"><span class="jx">${fmt(c)} / ${fmt(n)}<small>${pc(c / n)}</small></span></td>` : '<td></td>';
+  const allU = [...projU];
+  const totDone = months.map((_, k) => done(allU, k)), totIns = months.map((_, k) => ros.reduce((s2, r) => s2 + cnt[r][k], 0));
+  $('#in-count').innerHTML = `<table class="dt"><thead><tr><th style="cursor:default">Regional Office</th><th class="n" style="cursor:default">Projects</th>${months.map(m => `<th class="n" style="cursor:default;text-align:center">${monLabel(m)}</th>`).join('')}</tr></thead><tbody>
+    ${ros.map(r => { const us = roU.get(r), nm = (PROJ.ro_name.v[r] || '(not set)').replace('RO-', ''); return `<tr><td>${esc(nm)}</td><td class="n"><b>${fmt(us.length)}</b></td>${months.map((m, k) => cellJ(done(us, k), us.length, cnt[r][k], nm + ' · ' + monLabel(m, 1))).join('')}</tr>` }).join('')}</tbody>
+    <tfoot><tr><td>Total</td><td class="n">${fmt(allU.length)}</td>${months.map((m, k) => `<td class="n" style="text-align:center">${fmt(totDone[k])} / ${fmt(allU.length)}<br><small>${pc(allU.length ? totDone[k] / allU.length : 0)}</small></td>`).join('')}</tr></tfoot></table>
+    <div class="legend" style="margin-top:8px"><span>Share of projects inspected:</span>${['under 20%', '20–40%', '40–60%', '60–80%', '80% and above'].map((l, i) => `<span><i class="sw" style="background:${COV[i]}"></i>${l}</span>`).join('')}</div>`;
+  $('#in-count').querySelectorAll('td[data-t]').forEach(td => hoverable(td, () => { const [lab, c, n, ins] = td.dataset.t.split('|'); return `<div class="tt">${esc(lab)}</div>${row('Projects inspected', fmt(+c) + ' of ' + fmt(+n))}${row('Not inspected', fmt(n - c))}${row('Coverage', pc(c / n))}${row('Joint inspections closed', fmt(+ins))}` }));
+  EXPORTS.jicount = () => csvDownload(`projects_inspected_by_month_${stamp()}.csv`, ['Regional Office', 'Projects', ...months.flatMap(m => [monLabel(m, 1) + ' – projects inspected', monLabel(m, 1) + ' – not inspected', monLabel(m, 1) + ' – inspections'])],
+    ros.map(r => { const us = roU.get(r); return [PROJ.ro_name.v[r], us.length, ...months.flatMap((_, k) => { const c = done(us, k); return [c, us.length - c, cnt[r][k]] })] }));
+  // status grid RO -> PIU -> project
+  const tree = new Map();
   projU.forEach(u => {
     const p0 = rep[u];
     if (p0 < 0) return;
@@ -1468,8 +1484,8 @@ function renderInspections() {
   let h = `<table class="dt"><thead><tr><th style="cursor:default">RO / PIU / Project</th><th class="n" style="cursor:default">Projects</th>${months.map(m => `<th class="n" style="cursor:default;text-align:center">${monLabel(m)}</th>`).join('')}<th style="cursor:default">Last inspection</th></tr></thead><tbody>`;
   const csv = [];
   [...tree.keys()].sort((a, b) => (PROJ.ro_name.v[a] || '').localeCompare(PROJ.ro_name.v[b] || '')).forEach(r => {
-    const T = tree.get(r), allU = [...T.values()].flat(), kr = 'r' + r;
-    h += `<tr class="lvl0 click" data-k="${kr}"><td><span class="exp">${IN.open.has(kr) ? '–' : '+'}</span>${esc((PROJ.ro_name.v[r] || '(not set)').replace('RO-', ''))}</td><td class="n">${fmt(allU.length)}</td>${months.map((_, k) => { const c = ratio(allU, k); return `<td class="n" style="text-align:center">${c ? pc(c / allU.length) : ''}</td>` }).join('')}<td></td></tr>`;
+    const T = tree.get(r), allU = [...T.values()].flat(), kr = 'r' + r;   // eslint-disable-line no-shadow
+    h += `<tr class="lvl0 click" data-k="${kr}"><td><span class="exp">${IN.open.has(kr) ? '–' : '+'}</span>${esc((PROJ.ro_name.v[r] || '(not set)').replace('RO-', ''))}</td><td class="n">${fmt(allU.length)}</td>${months.map((_, k) => { const c = ratio(allU, k); return `<td class="n" style="text-align:center" title="${pc(c / allU.length)} of projects inspected">${c}/${allU.length}</td>` }).join('')}<td></td></tr>`;
     if (!IN.open.has(kr)) return;
     [...T.keys()].sort((a, b) => (PROJ.piu_name.v[a] || '').localeCompare(PROJ.piu_name.v[b] || '')).forEach(pi => {
       const us = T.get(pi), kp = kr + 'p' + pi;
@@ -1502,7 +1518,7 @@ function inRegister() {
   const n = out.length, pages = Math.max(1, Math.ceil(n / IN.size)); if (IN.page >= pages) IN.page = pages - 1;
   const from = IN.page * IN.size, to = Math.min(n, from + IN.size);
   const st = j => I.st.v[I.st.c[j]] || '';
-  let h = `<table class="dt"><thead><tr><th>Inspection</th><th>Closed</th><th>Started</th><th>Scheduled</th><th>Status</th><th>Contractor joined</th><th class="n">Defects raised</th><th>RO</th><th>PIU</th><th>UCC</th><th>Project</th></tr></thead><tbody>`;
+  let h = `<table class="dt"><thead><tr><th>Inspection</th><th>Closed</th><th>Started</th><th>Scheduled</th><th>Status</th><th title="Did the contractor / concessionaire take part in this joint inspection with the AE/IE?">Contractor took part</th><th class="n" title="Defects recorded during this inspection">Defects found</th><th>RO</th><th>PIU</th><th>UCC</th><th>Project</th></tr></thead><tbody>`;
   for (let k = from; k < to; k++) { const j = out[k], p = I.p[j]; h += `<tr><td><b>${esc(I.code[j])}</b></td><td>${dstr(I.cd[j])}</td><td>${dstr(I.sd[j])}</td><td>${dstr(I.sch[j])}</td><td>${esc(st(j))}</td><td>${I.cj[j] ? 'Yes' : 'No'}</td><td class="n">${fmt(I.nd[j])}</td><td>${esc(PROJ.roName(p).replace('RO-', ''))}</td><td>${esc(PROJ.piuName(p))}</td><td>${esc(PROJ.ucc[p])}</td><td title="${esc(PROJ.name[p])}">${esc(PROJ.name[p])}</td></tr>` }
   h += '</tbody></table>';
   $('#in-table').innerHTML = n ? h : '<div class="empty">No inspections match.</div>';
@@ -2977,17 +2993,17 @@ function pbBars(items, h) {
 }
 function pbGroupBars(items, names, h, rot) {
   const max = Math.max(1, ...items.map(x => Math.max(x.a, x.b)));
-  return `<div class="pbbars grp ${rot ? 'many' : ''}" style="--h:${h}px">${items.map((x, i) => `<div class="col" data-i="${i}"><div class="plot"><div class="pair"><div><b class="num">${x.a}</b><div class="bar" style="height:${(x.a / max * 100).toFixed(2)}%;background:#118DFF"></div></div><div><b class="num">${x.b}</b><div class="bar" style="height:${(x.b / max * 100).toFixed(2)}%;background:#12239E"></div></div></div></div><div class="lab">${esc(x.l)}</div></div>`).join('')}</div>
-    <div class="pbleg c"><span><i style="background:#118DFF"></i>${names[0]}</span><span><i style="background:#12239E"></i>${names[1]}</span></div>`;
+  return `<div class="pbbars grp ${rot ? 'many' : ''}" style="--h:${h}px">${items.map((x, i) => `<div class="col" data-i="${i}"><div class="plot"><div class="pair"><div><b class="num">${x.a}</b><div class="bar" style="height:${(x.a / max * 100).toFixed(2)}%;background:#D2A26B"></div></div><div><b class="num">${x.b}</b><div class="bar" style="height:${(x.b / max * 100).toFixed(2)}%;background:#7A4419"></div></div></div></div><div class="lab">${esc(x.l)}</div></div>`).join('')}</div>
+    <div class="pbleg c"><span><i style="background:#D2A26B"></i>${names[0]}</span><span><i style="background:#7A4419"></i>${names[1]}</span></div>`;
 }
 function pbWireBars(el, fns, tips) { el.querySelectorAll('.col').forEach(c => { const i = +c.dataset.i; if (fns[i]) { c.classList.add('go'); c.onclick = fns[i] } if (tips && tips[i]) hoverable(c, tips[i]) }) }
 function pbCharts(S) {
   // defect types: the most frequent types in the selection (all statuses), like the report
   const ty = [...S.type].map((v, i) => [i, v]).filter(x => x[1] > 0 && !/^(others?|\(not set\)|)$/i.test((M.dicts.t1[x[0]] || '').trim())).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  $('#pbTypes').innerHTML = ty.length ? pbBars(ty.map(([i, v]) => ({ l: (M.dicts.t1[i] || '(not set)').trim(), v, c: '#118DFF', on: F.type.has(i) })), 250) + `<div class="pbnote">Top ${ty.length} defect types by number of defects ("Other" left out) · click a bar to filter</div>` : '<div class="empty">No defects.</div>';
+  $('#pbTypes').innerHTML = ty.length ? pbBars(ty.map(([i, v]) => ({ l: (M.dicts.t1[i] || '(not set)').trim(), v, c: '#8B5A2B', on: F.type.has(i) })), 250) + `<div class="pbnote">Top ${ty.length} defect types by number of defects ("Other" left out) · click a bar to filter</div>` : '<div class="empty">No defects.</div>';
   pbWireBars($('#pbTypes'), ty.map(([i]) => () => toggleIn(F.type, i)), ty.map(([i, v]) => () => `<div class="tt">${esc(M.dicts.t1[i])}</div>${row('Defects', fmt(v))}${row('Share', pc(v / A.total, 1))}`));
   // status of open defects by ATR stage
-  const st = [[1, '#118DFF'], [2, '#50005C'], [3, '#D64550']];
+  const st = [[1, '#E08A00'], [2, '#50005C'], [3, '#D64550']];
   $('#pbStatus').innerHTML = pbBars(st.map(([b, c]) => ({ l: PB_ATR[b], v: A.bk[b], c, on: F.bk.has(b) })), 250);
   pbWireBars($('#pbStatus'), st.map(([b]) => () => toggleIn(F.bk, b)), st.map(([b]) => () => `<div class="tt">${PB_ATR[b]}</div>${row('Open defects', fmt(A.bk[b]))}${row('of which past due', fmt(A.bkOver[b]))}`));
   // source-wise last vs current month

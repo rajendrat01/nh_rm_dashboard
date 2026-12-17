@@ -4,6 +4,7 @@
 const PAGES = {}; let CUR = 'dash'; const DIRTY = new Set();
 function registerPage(k, render) { PAGES[k] = render }
 function showPage(k) {
+  document.body.classList.toggle('pbmode', k === 'dash' || k === 'defects' || k === 'inspections');   // v5: Power BI look on these pages only
   CUR = k; $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === k));
   $$('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + k));
   if (DIRTY.has(k) || !PAGES[k]._done) { PAGES[k](); PAGES[k]._done = true; DIRTY.delete(k) }

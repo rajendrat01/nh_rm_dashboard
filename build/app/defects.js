@@ -38,6 +38,7 @@ function ddRows() {
   for (let i = 0; i < N; i++) {
     if (!DM[i]) continue;
     if (st === 'open' && DF.st[i]) continue; if (st === 'closed' && !DF.st[i]) continue; if (st === 'over' && (DF.st[i] || !DF.od[i])) continue;
+    if (st[0] === 'b' && DF.bk[i] !== +st[1]) continue;   // v5: ATR stage quick filters
     if (q) {
       const p = DF.p[i];
       const hay = DF.code[i].toLowerCase() + ' ' + (p !== 65535 ? (PROJ.ucc[p] + ' ' + PROJ.upc[p] + ' ' + PROJ.name[p] + ' ' + PROJ.piuName(p)).toLowerCase() : '') + ' ' + chain(DF.sc[i]) + ' ' + (M.dicts.t1[DF.t1[i]] || '').toLowerCase();
@@ -78,13 +79,17 @@ function ddRender() {
 function renderDefects() { ddRows(); DD.page = 0; ddRender() }
 EXPORTS.defects = () => {
   const R = DD.rows || []; const cols = DCOLS.filter(c => c[4]);
-  const head = ['Defect ID', ...cols.map(c => c[1]), 'Latitude', 'Longitude', 'UPC', 'Corridor', 'NH', 'Tenant', 'Defect type (master)', 'Side', 'ATR submitted', 'ATR reviewed', 'Inspection', 'Defect photo URL', 'ATR photo URL'];
+  const ci = cols.findIndex(c => c[0] === 'code') + 1;
+  const hl = (u, t) => u ? `=HYPERLINK("${u}","${t}")` : '';
+  const head = ['Defect ID', ...cols.slice(0, ci).map(c => c[1]), 'Defect Image (click to open)', 'ATR Image (click to open)', ...cols.slice(ci).map(c => c[1]), 'Latitude', 'Longitude', 'UPC', 'Corridor', 'NH', 'Tenant', 'Defect type (master)', 'Side', 'ATR submitted', 'ATR reviewed', 'Inspection', 'Defect photo URL', 'ATR photo URL'];
+  if (!IMG) toast('Photo links are still loading — try Export again in a few seconds');
   const rows = new Array(R.length);
   for (let j = 0; j < R.length; j++) {
     const i = R[j], p = DF.p[i];
-    rows[j] = [DF.id[i], ...cols.map(c => c[4](i)), isNaN(DF.lat[i]) ? '' : DF.lat[i].toFixed(6), isNaN(DF.lon[i]) ? '' : DF.lon[i].toFixed(6),
+    const du = defImg(i) || '', au = DF.st[i] || DF.bk[i] > 1 ? atrImg(i) || '' : '';
+    rows[j] = [DF.id[i], ...cols.slice(0, ci).map(c => c[4](i)), hl(du, 'Defect photo'), hl(au, 'ATR photo'), ...cols.slice(ci).map(c => c[4](i)), isNaN(DF.lat[i]) ? '' : DF.lat[i].toFixed(6), isNaN(DF.lon[i]) ? '' : DF.lon[i].toFixed(6),
       pj(i, p => PROJ.upc[p]), pj(i, p => PROJ.corridor_name.v[PROJ.corridor_name.c[p]]), pj(i, p => PROJ.nh_number.v[PROJ.nh_number.c[p]]), pj(i, p => PROJ.tenant_name.v[PROJ.tenant_name.c[p]]),
-      dname('ty', i), dname('sd', i), diso(DF.ats[i]), diso(DF.atv[i]), DF.ins[i] >= 0 ? inspCode(DF.ins[i]) : '', defImg(i) || '', atrImg(i) || ''];
+      dname('ty', i), dname('sd', i), diso(DF.ats[i]), diso(DF.atv[i]), DF.ins[i] >= 0 ? inspCode(DF.ins[i]) : '', du, au];
   }
   csvDownload(`defect_details_${stamp()}.csv`, head, rows);
 };

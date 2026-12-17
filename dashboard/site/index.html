@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Road Maintenance - Dashboard · NHAI (Highway Pulse v5)</title>
 <link rel="stylesheet" href="lib/maplibre-gl.css">
-<link rel="stylesheet" href="app.css?v=202612171516">
+<link rel="stylesheet" href="app.css?v=202612171616">
 </head>
 <body>
 <div id="loader"><div class="lc">
@@ -217,7 +217,7 @@
     <div class="bh"><div><h2>Defect details</h2><p id="dd-sub">Every defect in the current selection, with its photo and ATR photo. Click a row for the full record.</p></div></div>
     <div class="toolbar">
       <input class="search" id="dd-q" placeholder="Search defect code, UCC, project, PIU, chainage…">
-      <div class="seg" id="dd-st"><button data-v="all" class="on">All</button><button data-v="open">Open</button><button data-v="over">Past due</button><button data-v="closed">Closed</button></div>
+      <div class="seg" id="dd-st"><button data-v="all" class="on">All</button><button data-v="open">Open</button><button data-v="over">Open &amp; Delayed</button><button data-v="closed">Closed</button><button data-v="b1">ATR Not Submitted</button><button data-v="b2">ATR Pending Verification</button><button data-v="b3">ATR Rejected</button></div>
       <label class="ib" style="cursor:pointer"><input type="checkbox" id="dd-img" checked style="accent-color:var(--accent)"> Photos</label>
       <button class="ib" data-export="defects">Export CSV</button>
     </div>
@@ -234,7 +234,7 @@
     <div class="tiles t5" id="in-tiles"></div>
   </section>
   <section class="blk">
-    <div class="bh"><div><h2>Joint inspections count</h2><p>Number of joint inspections closed per Regional Office and month.</p></div><button class="ib" data-export="jicount">Export CSV</button></div>
+    <div class="bh"><div><h2>Projects inspected each month</h2><p>For every Regional Office and month: projects that had at least one joint inspection, out of all its projects (for example 11 / 59 = 11 of 59 projects inspected). Green = most projects inspected, red = most not inspected. Hover a cell for the number of inspections.</p></div><button class="ib" data-export="jicount">Export CSV</button></div>
     <div class="tblwrap" id="in-count"></div>
   </section>
   <section class="blk">
@@ -242,7 +242,7 @@
     <div class="tblwrap" id="in-status"></div>
   </section>
   <section class="blk">
-    <div class="bh"><div><h2>Inspection register</h2><p>Every joint inspection in the selection.</p></div></div>
+    <div class="bh"><div><h2>Inspection register</h2><p>The list of every joint inspection in the selection, newest first — one row per inspection. <b>Closed</b> / <b>Started</b> / <b>Scheduled</b> are its dates; <b>Status</b> is where it stands in the app; <b>Contractor took part</b> shows whether the contractor (concessionaire) joined the AE/IE on site, as the joint inspection requires; <b>Defects found</b> is how many defects were recorded during it.</p></div></div>
     <div class="toolbar"><input class="search" id="in-q" placeholder="Search inspection code, UCC, project…"><button class="ib" data-export="inspections">Export CSV</button></div>
     <div class="tblwrap" id="in-table"></div>
     <div class="pager" id="in-pager"></div>
@@ -321,10 +321,10 @@
 </div></div>
 <div id="tip"></div><div class="toast" id="toast"></div>
 
-<script src="config.js?v=202612171516"></script>
+<script src="config.js?v=202612171616"></script>
 <script src="lib/maplibre-gl.js"></script>
 <script src="lib/deck.min.js"></script>
 <script id="d-photos" type="application/json">["assets/photos/cal_photo_09.jpg", "assets/photos/cal_photo_07.jpg", "assets/photos/cal_photo_03.jpg", "assets/photos/cal_photo_04.jpg", "assets/photos/cal_photo_02.jpg", "assets/photos/cal_photo_05.jpg", "assets/photos/cal_photo_08.jpg", "assets/photos/cal_photo_06.jpg", "assets/photos/cal_photo_01.jpg"]</script>
-<script src="app.js?v=202612171516"></script>
+<script src="app.js?v=202612171616"></script>
 </body>
 </html>
